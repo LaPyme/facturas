@@ -1,5 +1,12 @@
 # @facturas/pdf
 
+## 0.28.1
+
+### Patch Changes
+
+- Updated dependencies [d640f25]
+  - facturas@0.28.1
+
 ## 0.28.0
 
 ### Patch Changes
