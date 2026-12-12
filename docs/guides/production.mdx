@@ -72,7 +72,8 @@ tratar los cuatro, y cada uno pide algo distinto:
 | `conflict` | Detiene el flujo y avisa a una persona. Hay otro comprobante en el número reservado. |
 
 Dentro de `indeterminate`, `lookup.kind` dice por qué quedó abierto. Con
-`blocked`, conciliá primero la clave que nombra `by`. Con `superseded`, emití
+`blocked`, conciliá primero la clave que nombra `by` y, si su número sigue vacío,
+repetí su llamada original. Con `superseded`, emití
 bajo una clave nueva. El resto de los casos está en
 [Emitir facturas](/guides/invoices#qué-hace-issue-al-emitir).
 

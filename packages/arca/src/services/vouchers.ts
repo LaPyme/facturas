@@ -821,6 +821,7 @@ async function runOperation(
         sequenceTaxId: sequence.taxId,
         select: select ?? (() => wsfe),
         options,
+        contender: prepared.data,
         supersededBy: idempotencyKey,
         readNext: () =>
           nextNumber(wsfe, prepared.data, { ...options, number: undefined }),
@@ -995,6 +996,15 @@ async function runOperation(
     if (marks) {
       const rejected = { ...record, rejectedAt: new Date().toISOString() };
       await storeCall(() => store.set(key, JSON.stringify(rejected)));
+    } else if (
+      outcome.kind === "rejected" &&
+      store.withLock &&
+      record.retryRejectedAt === undefined
+    ) {
+      // The caller was told `rejected` and may never ask for this key again,
+      // so a later claim with the same data must not wait for it.
+      const retried = { ...record, retryRejectedAt: new Date().toISOString() };
+      await storeCall(() => store.set(key, JSON.stringify(retried)));
     }
     // A rejection left unmarked may follow a send that still lands, so the
     // marker stays open and the barrier consults this key before the number
@@ -1515,6 +1525,8 @@ function readRecord(json: string): ArcaAttemptRecord {
       !record.sent ||
       (record.rejectedAt !== undefined &&
         typeof record.rejectedAt !== "string") ||
+      (record.retryRejectedAt !== undefined &&
+        typeof record.retryRejectedAt !== "string") ||
       !Number.isSafeInteger(record.number) ||
       record.number < 1 ||
       record.number > 99_999_999 ||
@@ -2800,6 +2812,8 @@ type SequenceBarrier = {
   sequenceTaxId: string;
   select: SelectService;
   options: IssueOptions;
+  /** The request the claim behind this barrier would send. */
+  contender: IssuanceHeader;
   supersededBy: string;
   readNext: () => Promise<number>;
 };
@@ -2814,7 +2828,11 @@ type BarrierResult =
  * An empty number clears it only for a claim that would write that same
  * number, once the sequence proves it never moved: then the old key is
  * recorded as superseded, so its own retry can never take the number this
- * call is about to write. A lookup that cannot answer writes nothing at all.
+ * call is about to write. A claim with the same fiscal data never takes it:
+ * the old request may still land there, and nothing in ARCA's record would
+ * say whose voucher it is. It waits until the old key settles, unless ARCA
+ * rejected a retry of that key. A lookup that cannot answer writes nothing at
+ * all.
  */
 async function runSequenceBarrier({
   store,
@@ -2824,6 +2842,7 @@ async function runSequenceBarrier({
   sequenceTaxId,
   select,
   options,
+  contender,
   supersededBy,
   readNext,
 }: SequenceBarrier): Promise<BarrierResult> {
@@ -2892,6 +2911,12 @@ async function runSequenceBarrier({
   if (outcome.kind !== "indeterminate" || outcome.lookup.kind !== "not_found") {
     return blocked;
   }
+  if (
+    record.retryRejectedAt === undefined &&
+    indistinguishable(record, contender, options)
+  ) {
+    return blocked;
+  }
   // The consultation saw nothing. Only a claim that would write this same
   // number may take it over, and only the sequence itself proves it free: if
   // ARCA already moved past it, a write this lookup could not see is out there
@@ -2917,6 +2942,44 @@ async function runSequenceBarrier({
     )
   );
   return { reserved: next };
+}
+
+/**
+ * Whether a voucher ARCA authorizes for one request could pass for the other's.
+ * It runs the comparison recovery runs, with each request standing in for the
+ * voucher: only a proven difference tells two sales apart.
+ */
+function indistinguishable(
+  record: ArcaAttemptRecord,
+  contender: IssuanceHeader,
+  options: IssueOptions
+): boolean {
+  const { number } = record;
+  if (record.service === "wsmtxca" && options.service === "wsmtxca") {
+    return (
+      matchWsmtxcaDetails(
+        record.sent,
+        number,
+        wsmtxcaRequest(contender, number).comprobanteCAERequest
+      ) !== "conflict"
+    );
+  }
+  const differs = (sent: IssuanceHeader, other: IssuanceHeader) => {
+    const match = matchWsfeVoucherIdentity(sent, number, {
+      ...other,
+      exchangeRate:
+        other.exchangeRate === undefined
+          ? undefined
+          : Number(other.exchangeRate),
+      documentNumber: String(other.documentNumber),
+      voucherNumber: number,
+      raw: {},
+    });
+    return !match.matches && match.evidence === "conflict";
+  };
+  // A list only one request carries reads as missing from one side and as a
+  // difference from the other.
+  return !(differs(record.sent, contender) || differs(contender, record.sent));
 }
 
 function readSequenceRecord(json: string): ArcaSequenceRecord {
