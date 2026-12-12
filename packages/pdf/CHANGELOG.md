@@ -1,5 +1,12 @@
 # @facturas/pdf
 
+## 0.29.0
+
+### Patch Changes
+
+- Updated dependencies [60d983a]
+  - facturas@0.29.0
+
 ## 0.28.1
 
 ### Patch Changes
