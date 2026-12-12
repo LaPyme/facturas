@@ -40,6 +40,8 @@ const input: IssueInput = {
   items: [{ amount: 100 }],
   date: "20260904",
 };
+/** Another sale on the same sales point, with different fiscal data. */
+const other: IssueInput = { ...input, items: [{ amount: 250 }] };
 const base = {
   service: "wsfe" as const,
   operation: "FECAESolicitar",
@@ -365,9 +367,8 @@ describe("superseded claims", () => {
     const store = createMemoryStore();
     const arca = service(store, wsfe);
     await strand(arca, wsfe);
-    // The next claim proves the number is free and takes it with the same
-    // fiscal data: two consumidor final sales for the same amount.
-    expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
+    // The next claim proves the number is free and takes it.
+    expect(await arca.issue(other, { idempotencyKey: "key2" })).toMatchObject({
       kind: "authorized",
       voucher: { number: 77, cae: "74123456789077" },
     });
@@ -397,13 +398,13 @@ describe("superseded claims", () => {
     const arca = service(createMemoryStore(), wsfe);
     await strand(arca, wsfe);
     // A writer outside the store takes 77 between key2's barrier and its
-    // write, so key2 records a conflict. The voucher there could be anyone's,
-    // including a late write of key1's own, and stays for a person to settle.
+    // write, so key2 records a conflict. The voucher there could be anyone's
+    // and stays for a person to settle.
     wsfe.issue.mockImplementationOnce(({ data }) => {
       land(77, data);
       return Promise.resolve(rejected10016);
     });
-    expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
+    expect(await arca.issue(other, { idempotencyKey: "key2" })).toMatchObject({
       kind: "conflict",
       found: { number: 77 },
     });
@@ -430,7 +431,7 @@ describe("superseded claims", () => {
       wsfe.lookupVoucher.mockRejectedValueOnce(new Error("offline"));
       return stranded();
     });
-    expect((await arca.issue(input, { idempotencyKey: "key2" })).kind).toBe(
+    expect((await arca.issue(other, { idempotencyKey: "key2" })).kind).toBe(
       "indeterminate"
     );
     expect(await arca.issue(input, { idempotencyKey: "key3" })).toMatchObject({
@@ -549,7 +550,7 @@ describe("superseded claims", () => {
     // The key that superseded it was rejected, so the number is still empty,
     // and key1's unanswered request may still land there.
     wsfe.issue.mockImplementationOnce(() => Promise.resolve(rejected10016));
-    expect((await arca.issue(input, { idempotencyKey: "key2" })).kind).toBe(
+    expect((await arca.issue(other, { idempotencyKey: "key2" })).kind).toBe(
       "rejected"
     );
     const writes = wsfe.issue.mock.calls.length;
@@ -751,7 +752,7 @@ describe("rejected retries", () => {
       JSON.parse((await store.get(sequence)) ?? "null")
     ).not.toHaveProperty("resolvedAt");
     // The next key must prove 77 empty and supersede key1 before taking it.
-    expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
+    expect(await arca.issue(other, { idempotencyKey: "key2" })).toMatchObject({
       kind: "authorized",
       voucher: { number: 77 },
     });
@@ -1074,7 +1075,7 @@ describe("issuers sharing a sequence", () => {
       await strand(a, wsfe, "sale-1");
       // The second issuer proves 77 is empty and supersedes the first one's key.
       expect(
-        await service(store, wsfe, second).issue(input, {
+        await service(store, wsfe, second).issue(other, {
           ...represented,
           idempotencyKey: key,
         })
@@ -1107,7 +1108,7 @@ describe("issuers sharing a sequence", () => {
       return Promise.resolve(rejected10016);
     });
     expect(
-      await service(store, wsfe, second).issue(input, {
+      await service(store, wsfe, second).issue(other, {
         ...represented,
         idempotencyKey: "sale-2",
       })
@@ -1147,7 +1148,7 @@ describe("issuers sharing a sequence", () => {
     const store = createMemoryStore();
     const a = service(store, wsfe, first);
     await strand(a, wsfe, "sale-1");
-    await a.issue(input, { ...represented, idempotencyKey: "sale-2" });
+    await a.issue(other, { ...represented, idempotencyKey: "sale-2" });
     const settled = settledKey("test", first, "sale-1");
     const { byTaxId: _, ...legacy } = JSON.parse(
       (await store.get(settled)) ?? "null"
@@ -1208,7 +1209,7 @@ describe("issuers sharing a sequence", () => {
       ),
     };
     expect(
-      await service(store, accountant, first).issue(input, {
+      await service(store, accountant, first).issue(other, {
         ...represented,
         idempotencyKey: "sale-2",
       })
@@ -1228,7 +1229,7 @@ describe("issuers sharing a sequence", () => {
     const store = createMemoryStore();
     const a = service(store, wsfe, first);
     await strand(a, wsfe, "sale-1");
-    await service(store, wsfe, second).issue(input, {
+    await service(store, wsfe, second).issue(other, {
       ...represented,
       idempotencyKey: "sale-2",
     });
@@ -1316,8 +1317,8 @@ describe("claim durability", () => {
     await expect(arca.issue(input, { idempotencyKey: "a" })).rejects.toThrow(
       "process lost"
     );
-    // Same fiscal data under the next key: the barrier proves 77 is free.
-    expect(await arca.issue(input, { idempotencyKey: "b" })).toMatchObject({
+    // The next key: the barrier proves 77 is free.
+    expect(await arca.issue(other, { idempotencyKey: "b" })).toMatchObject({
       kind: "authorized",
       recoveredByMatch: false,
       voucher: { number: 77 },
@@ -1656,8 +1657,6 @@ describe("rejections after an unanswered send", () => {
 
 describe("a superseded key's own late write", () => {
   const owner = "20123456789";
-  /** Another sale on the same sales point, with different fiscal data. */
-  const other: IssueInput = { ...input, items: [{ amount: 250 }] };
   const unanswered = () =>
     Promise.resolve({
       ...base,
@@ -1830,6 +1829,162 @@ describe("a superseded key's own late write", () => {
   });
 });
 
+describe("a claim with the same data as an unanswered one", () => {
+  const owner = "20123456789";
+  /** key1's request gets no answer. The returned function lets it land. */
+  async function unanswered(
+    arca: ReturnType<typeof service>,
+    provided: ReturnType<typeof provider>
+  ) {
+    let deliver: () => void = () => undefined;
+    provided.wsfe.issue.mockImplementationOnce(({ data, voucherNumber }) => {
+      deliver = () => provided.land(voucherNumber, data);
+      return Promise.resolve({
+        ...base,
+        kind: "indeterminate" as const,
+        reason: "transport_error" as const,
+      });
+    });
+    provided.wsfe.lookupVoucher.mockRejectedValueOnce(new Error("offline"));
+    expect((await arca.issue(input, { idempotencyKey: "key1" })).kind).toBe(
+      "indeterminate"
+    );
+    return () => deliver();
+  }
+
+  it.each([
+    ["lands late", true],
+    ["never lands", false],
+  ])("issues one voucher per sale when the request %s", async (_, lands) => {
+    const provided = provider();
+    const { wsfe } = provided;
+    const store = createMemoryStore();
+    const arca = service(store, wsfe);
+    const deliver = await unanswered(arca, provided);
+    const writes = wsfe.issue.mock.calls.length;
+    // 77 is empty, but key1's request may still land there and its voucher
+    // would be as much key2's as key1's.
+    expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
+      kind: "indeterminate",
+      lookup: { kind: "blocked", by: "key1", byTaxId: owner },
+    });
+    expect(wsfe.issue).toHaveBeenCalledTimes(writes);
+    expect(await store.get(settledKey("test", owner, "key1"))).toBeNull();
+    expect(await store.get(attemptKey("test", owner, "key2"))).toBeNull();
+    if (lands) {
+      deliver();
+    }
+    expect(await arca.issue(input, { idempotencyKey: "key1" })).toMatchObject({
+      kind: "authorized",
+      recoveredByMatch: lands,
+      voucher: { number: 77 },
+    });
+    expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
+      kind: "authorized",
+      voucher: { number: 78 },
+    });
+    expect(await wsfe.getNextVoucherNumber()).toBe(79);
+  });
+  it("compares what ARCA receives, not the caller's items", async () => {
+    const provided = provider();
+    const arca = service(createMemoryStore(), provided.wsfe);
+    await unanswered(arca, provided);
+    const split = { ...input, items: [{ amount: 60 }, { amount: 40 }] };
+    expect(await arca.issue(split, { idempotencyKey: "key2" })).toMatchObject({
+      kind: "indeterminate",
+      lookup: { kind: "blocked", by: "key1" },
+    });
+  });
+  it.each([
+    ["total", other],
+    ["date", { ...input, date: "20260905" }],
+    [
+      "receiver",
+      { ...input, to: { condition: "consumidor_final", dni: "30111222" } },
+    ],
+  ] as [string, IssueInput][])(
+    "still takes the empty number for a sale with another %s",
+    async (_, sale) => {
+      const provided = provider();
+      const arca = service(createMemoryStore(), provided.wsfe);
+      await unanswered(arca, provided);
+      expect(await arca.issue(sale, { idempotencyKey: "key2" })).toMatchObject({
+        kind: "authorized",
+        voucher: { number: 77 },
+      });
+    }
+  );
+  it("consults nothing when the previous sale was answered", async () => {
+    const { wsfe } = provider();
+    const arca = service(createMemoryStore(), wsfe);
+    for (const [key, number] of [
+      ["key1", 77],
+      ["key2", 78],
+    ] as const) {
+      expect(await arca.issue(input, { idempotencyKey: key })).toMatchObject({
+        kind: "authorized",
+        voucher: { number },
+      });
+    }
+    expect(wsfe.lookupVoucher).not.toHaveBeenCalled();
+    expect(wsfe.getNextVoucherNumber).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ["holds a WSMTXCA sale with the same lines", "Product", 1],
+    ["hands the number to a WSMTXCA sale with other lines", "Other", 2],
+  ])("%s", async (_, description, writes) => {
+    const { wsfe } = provider();
+    const absentDetailed = { ...absent, service: "wsmtxca" as const };
+    const wsmtxca = {
+      getLastAuthorizedVoucher: vi.fn(() =>
+        Promise.resolve({ voucherNumber: 76 })
+      ),
+      issue: vi.fn(() =>
+        Promise.resolve({
+          ...base,
+          service: "wsmtxca" as const,
+          kind: "indeterminate" as const,
+          reason: "transport_error" as const,
+        })
+      ),
+      lookupVoucher: vi.fn(() => Promise.resolve(absentDetailed)),
+    };
+    const arca = createVouchersService(
+      wsfe,
+      { store: createMemoryStore(), environment: "test", taxId: owner },
+      wsmtxca as never
+    );
+    const sale = (text: string) =>
+      ({
+        issuer: "responsable_inscripto",
+        salesPoint: 1,
+        date: "20260904",
+        to: { condition: "responsable_inscripto", cuit: "20123456789" },
+        items: [
+          {
+            description: text,
+            quantity: 1,
+            unit: 7,
+            unitPrice: "100.000000",
+            matrixCode: "7790001001054",
+            matrixUnits: 1,
+            net: 10_000,
+            vat: 21,
+          },
+        ],
+      }) as never;
+    await arca.issue(sale("Product"), {
+      service: "wsmtxca",
+      idempotencyKey: "key1",
+    });
+    await arca.issue(sale(description), {
+      service: "wsmtxca",
+      idempotencyKey: "key2",
+    });
+    expect(wsmtxca.issue).toHaveBeenCalledTimes(writes);
+  });
+});
+
 describe("a 10016 whose consultation fails", () => {
   const owner = "20123456789";
   it("keeps a claim's rejection: the claim never wrote the number", async () => {
@@ -1922,7 +2077,7 @@ describe("recover() holds the sequence", () => {
     const recovering = arca.recover("key1");
     await vi.waitFor(() => expect(wsfe.lookupVoucher).toHaveBeenCalledTimes(2));
     // key2 would find 77 empty, take it over and write it meanwhile.
-    const taking = arca.issue(input, { idempotencyKey: "key2" });
+    const taking = arca.issue(other, { idempotencyKey: "key2" });
     await Promise.race([
       taking,
       new Promise((resolve) => setTimeout(resolve, 50)),
@@ -2121,7 +2276,9 @@ describe("settling what ARCA answered", () => {
     expect((await arca.issue(input, { idempotencyKey: "key1" })).kind).toBe(
       "rejected"
     );
-    // The next key must consult key1 before it takes 77.
+    // The next key must consult key1 before it takes 77. The caller was told
+    // key1 is rejected and may never retry it, so key2 does not wait for it
+    // even with the same data: this can be the same sale under a new key.
     expect(await arca.issue(input, { idempotencyKey: "key2" })).toMatchObject({
       kind: "authorized",
       voucher: { number: 77 },

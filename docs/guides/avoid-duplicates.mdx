@@ -39,6 +39,15 @@ resolver. Primero consulta ARCA. Si todavía no puede saber qué pasó, devuelve
 reservar ni emitir nada. `byTaxId` es el CUIT del emisor que reservó esa clave.
 Conciliá la clave con `recover()` desde ese emisor y repetí la llamada.
 
+Si ARCA dice que el número sigue vacío, la operación siguiente lo toma, salvo
+que tenga los mismos datos fiscales que la que quedó sin respuesta, como dos
+ventas a consumidor final por el mismo importe y el mismo día. El primer envío
+todavía puede llegar y nada en ARCA diría de cuál de las dos es el comprobante.
+En ese caso devuelve `blocked` hasta que se resuelva la clave `by`. Si
+`recover()` sobre `by` devuelve `not_found`, repetí la llamada original con esa
+clave y el mismo input, y después la tuya. La espera también termina si ARCA
+rechaza una repetición de `by`.
+
 El bloqueo se renueva mientras el proceso está activo. Si el proceso se cae, el
 bloqueo vence, pero la reserva pendiente sigue frenando la secuencia. Así, otro
 proceso puede continuar sin reutilizar a ciegas un número cuyo resultado todavía
@@ -159,7 +168,8 @@ un despliegue mixto la sigan encontrando.
 El `withLock` de los tickets sigue usando la clave
 `arca:v1:wsaa:`, así que las dos versiones serializan sus logins. Los registros de
 reserva contienen el hash del input, la operación, las coordenadas reservadas y
-el input exacto enviado, y `rejectedAt` si ARCA rechazó todos sus envíos.
+el input exacto enviado, `rejectedAt` si ARCA rechazó todos sus envíos y
+`retryRejectedAt` si rechazó una repetición después de un envío sin respuesta.
 Contienen datos fiscales y de clientes. Restringí el
 acceso y protegé los backups.
 
@@ -183,8 +193,7 @@ llegó tarde: devuelve `authorized` con ese CAE, y `by` termina en `conflict`
 para conciliar a mano. Si ARCA rechazó todos los envíos de alguna de esas
 claves, el número quedó libre para cualquier otra que pudo mandar los mismos
 datos, así que devuelve `conflict`. En cualquier otro caso el
-comprobante es de `by` o de una clave que a su vez se lo quitó a `by`, también
-cuando los datos de las dos claves son idénticos. Devuelve `indeterminate` con
+comprobante es de `by` o de una clave que a su vez se lo quitó a `by`. Devuelve `indeterminate` con
 `lookup: { kind: "superseded", by, byTaxId }` y emití bajo una clave nueva.
 Devuelve `conflict` solo si alguna clave de esa cadena anotó un conflicto en
 ese número, porque entonces un desconocido llegó al número y el comprobante se

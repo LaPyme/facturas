@@ -58,6 +58,8 @@ export type ArcaAttemptRecord = {
   };
   createdAt: string;
   rejectedAt?: string;
+  /** ARCA rejected a retry after a send that got no answer and may still land. */
+  retryRejectedAt?: string;
 };
 
 /**
