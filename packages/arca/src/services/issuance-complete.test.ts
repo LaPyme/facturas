@@ -961,8 +961,23 @@ describe("WSMTXCA high-level API through the real transport adapter", () => {
         claimedAt: "2026-09-06T12:00:00Z",
       })
     );
+    // The same sale under another key waits for the old one.
     expect(
       await client.issue(detailed, {
+        service: "wsmtxca",
+        idempotencyKey: "same",
+      })
+    ).toMatchObject({
+      kind: "indeterminate",
+      lookup: { kind: "blocked", by: "legacy" },
+    });
+    expect(calls.splice(0)).toEqual(["consultarComprobante"]);
+    const another: IssueInput = {
+      ...invoice,
+      items: [{ ...line, description: "Otro", net: 10_000, vat: 21 }],
+    };
+    expect(
+      await client.issue(another, {
         service: "wsmtxca",
         idempotencyKey: "next",
       })
