@@ -410,30 +410,82 @@ describe("postXml", () => {
     });
   });
 
-  it("uses the configured timeout for request timeouts", async () => {
-    const capturedTimeoutMs: number[] = [];
+  it("times out a response that keeps sending bytes slowly", async () => {
+    vi.useFakeTimers();
+    const destroyed: (Error | undefined)[] = [];
     vi.spyOn(https, "request").mockImplementation(
       createMockRequest({
         statusCode: 200,
-        responseBody: "",
-        triggerTimeout: true,
-        captureTimeoutMs: capturedTimeoutMs,
+        responseBody: "<soap>",
+        trickles: true,
+        captureDestroy: destroyed,
       })
     );
 
-    const error = await postXml({
+    const pending = postXml({
       url: "https://example.com/ws",
       body: "<request />",
       contentType: 'text/xml; charset="utf-8"',
       timeout: 1234,
-    }).catch((caughtError) => caughtError);
+    }).catch((caughtError: unknown) => caughtError);
 
+    await vi.advanceTimersByTimeAsync(1233);
+    expect(destroyed).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const error = await pending;
     expect(error).toBeInstanceOf(ArcaTransportError);
-    expect(capturedTimeoutMs).toEqual([1234]);
     assert.match(
       (error as ArcaTransportError).message,
       /ARCA HTTP request timed out after 1234ms/
     );
+    expect(destroyed).toHaveLength(1);
+  });
+
+  it("leaves no timer behind after a response", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(https, "request").mockImplementation(
+      createMockRequest({ statusCode: 200, responseBody: "<soap>ok</soap>" })
+    );
+
+    await postXml({
+      url: "https://example.com/ws",
+      body: "<request />",
+      contentType: 'text/xml; charset="utf-8"',
+    });
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops waiting between retries when the signal aborts", async () => {
+    vi.useFakeTimers();
+    const request = vi.spyOn(https, "request").mockImplementation(
+      createMockRequest({
+        statusCode: 200,
+        responseBody: "",
+        failWithRequestError: new Error("connection reset"),
+      })
+    );
+    const controller = new AbortController();
+
+    const pending = postXml({
+      url: "https://example.com/ws",
+      body: "<request />",
+      contentType: 'text/xml; charset="utf-8"',
+      retries: 2,
+      retryDelay: 500,
+      signal: controller.signal,
+    }).catch((caughtError: unknown) => caughtError);
+
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+
+    expect(await pending).toMatchObject({
+      name: "ArcaTransportError",
+      message: "ARCA HTTP request was aborted",
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -446,8 +498,7 @@ function createMockRequest(options: {
   failWithResponseError?: Error;
   abortResponse?: boolean;
   hangs?: boolean;
-  triggerTimeout?: boolean;
-  captureTimeoutMs?: number[];
+  trickles?: boolean;
   captureDestroy?: (Error | undefined)[];
 }): typeof https.request {
   return ((
@@ -456,12 +507,10 @@ function createMockRequest(options: {
   ) => {
     options.captureRequestOptions?.push(requestOptions);
 
-    let timeoutListener: (() => void) | undefined;
     const request = new EventEmitter() as EventEmitter & {
       write: (chunk: string | Buffer) => void;
       end: () => void;
       destroy: (error?: Error) => void;
-      setTimeout: (timeoutMs: number, listener?: () => void) => void;
     };
 
     request.write = () => undefined;
@@ -470,10 +519,6 @@ function createMockRequest(options: {
       if (error) {
         process.nextTick(() => request.emit("error", error));
       }
-    };
-    request.setTimeout = (timeoutMs: number, listener?: () => void) => {
-      options.captureTimeoutMs?.push(timeoutMs);
-      timeoutListener = listener;
     };
     request.end = () => {
       if (options.failWithRequestError) {
@@ -484,11 +529,6 @@ function createMockRequest(options: {
       }
 
       if (options.hangs) {
-        return;
-      }
-
-      if (options.triggerTimeout) {
-        process.nextTick(() => timeoutListener?.());
         return;
       }
 
@@ -503,6 +543,15 @@ function createMockRequest(options: {
       process.nextTick(() => {
         callback?.(response);
         response.emit("data", Buffer.from(options.responseBody, "utf8"));
+        if (options.trickles) {
+          // One more byte every half second, and never an end.
+          const drip = setInterval(() => response.emit("data", "."), 500);
+          request.destroy = (error?: Error) => {
+            clearInterval(drip);
+            options.captureDestroy?.push(error);
+          };
+          return;
+        }
         if (options.failWithResponseError) {
           response.emit("error", options.failWithResponseError);
           return;

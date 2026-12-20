@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    # Raise the floor in package.json, not only the lockfile: consumers
+    # resolve facturas's ranges, so a widened range leaves them on old fixes.
+    versioning-strategy: increase
+    schedule:
+      interval: weekly
+    groups:
+      dependencies:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
