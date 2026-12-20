@@ -66,20 +66,36 @@ function redis(flavor: "upstash" | "ioredis") {
       return Promise.resolve("OK");
     }
   );
-  const call = vi.fn(
-    (_command: string, key: string, value: string, ...rest: string[]) =>
-      set(key, value, {
-        ...(rest.includes("NX") ? { nx: true as const } : {}),
-        ...(rest.includes("XX") ? { xx: true as const } : {}),
-      })
-  );
+  // Runs the lease scripts the way Redis would: one step, holder checked.
+  const evaluate = vi.fn((script: string, keys: string[], args: string[]) => {
+    const [key = ""] = keys;
+    if (values.get(key) !== args[0]) {
+      return Promise.resolve(0);
+    }
+    if (script.includes('"DEL"')) {
+      values.delete(key);
+    }
+    return Promise.resolve(1);
+  });
+  const call = vi.fn((command: string, ...args: string[]) => {
+    if (command === "EVAL") {
+      const [script = "", count = "0", ...rest] = args;
+      const keys = rest.slice(0, Number(count));
+      return evaluate(script, keys, rest.slice(keys.length));
+    }
+    const [key = "", value = "", ...rest] = args;
+    return set(key, value, {
+      ...(rest.includes("NX") ? { nx: true as const } : {}),
+      ...(rest.includes("XX") ? { xx: true as const } : {}),
+    });
+  });
   const client = {
     get: (key: string) => Promise.resolve(values.get(key) ?? null),
     set,
-    ...(flavor === "ioredis" ? { call } : {}),
+    ...(flavor === "ioredis" ? { call } : { eval: evaluate }),
     del: (key: string) => Promise.resolve(values.delete(key)),
   };
-  return { set, call, store: createRedisStore(client) };
+  return { set, call, evaluate, values, store: createRedisStore(client) };
 }
 const factories: [string, () => ArcaStore | Promise<ArcaStore>][] = [
   ["memory", createMemoryStore],
@@ -343,11 +359,27 @@ it("lets only one contender steal a stale file lock", async () => {
   );
   expect(concurrent).toBe(1);
 });
-it("offers no Redis lock without a delete command", () => {
+it("offers no Upstash lock without eval", () => {
   expect(
-    createRedisStore({ get: vi.fn(), set: vi.fn(), call: vi.fn() }).withLock
+    createRedisStore(
+      { get: vi.fn(), set: vi.fn(), del: vi.fn() },
+      { flavor: "upstash" }
+    ).withLock
   ).toBeUndefined();
 });
+for (const flavor of ["ioredis", "upstash"] as const) {
+  it(`never extends or frees a ${flavor} lease another holder took`, async () => {
+    const { evaluate, store, values } = redis(flavor);
+    await store.withLock?.("sequence", async () => {
+      // The lease expired mid-work and another process took the key.
+      values.set("sequence", "next-holder");
+      await Promise.resolve();
+    });
+    expect(values.get("sequence")).toBe("next-holder");
+    const [release] = evaluate.mock.calls.at(-1) ?? [];
+    expect(release).toContain('"DEL"');
+  });
+}
 it("uses parameterized SQL and validates the table", async () => {
   const { query, store } = postgres();
   await store.add("key'", "private");
