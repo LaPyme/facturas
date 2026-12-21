@@ -16,10 +16,10 @@
     "pack:check": "pnpm --filter facturas pack:check"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.13",
-    "@changesets/cli": "^3.0.2",
+    "@biomejs/biome": "2.6.11",
+    "@changesets/cli": "^3.2.0",
     "@types/node": "^22.20.2",
-    "turbo": "^2.10.12",
+    "turbo": "^2.11.17",
     "typescript": "^6.0.3",
     "ultracite": "7.11.1"
   }

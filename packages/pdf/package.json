@@ -59,20 +59,20 @@
     "react": "^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "@react-pdf/renderer": "^4.9.0",
+    "@react-pdf/renderer": "^4.9.2",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.13",
+    "@biomejs/biome": "2.6.11",
     "@types/node": "^22.20.2",
     "@types/qrcode": "^1.5.5",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.4",
     "facturas": "workspace:*",
-    "pdfjs-dist": "^6.4.299",
-    "react": "^19.3.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3",
     "ultracite": "7.11.1",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.2"
   }
 }
