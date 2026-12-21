@@ -66,6 +66,10 @@ export function createWsfeBackend() {
       return undefined;
     }
     const voucher: StoredVoucher = {
+      // ARCA gives these back empty when the voucher isn't for services.
+      FchServDesde: "",
+      FchServHasta: "",
+      FchVtoPago: "",
       ...detail,
       Resultado: "A",
       // A real CAE never starts like this, so a fake one is easy to spot.
@@ -87,6 +91,10 @@ export function createWsfeBackend() {
   ): PostXmlResponse {
     const voucher = "voucher" in outcome ? outcome.voucher : undefined;
     const result = voucher ? "A" : "R";
+    const issue = "issue" in outcome ? outcome.issue : undefined;
+    // ARCA reports a sequence error for the whole request and any other rule
+    // on the voucher that broke it.
+    const forRequest = issue?.code === OUT_OF_SEQUENCE.code;
     return answer("FECAESolicitar", {
       FeCabResp: {
         Cuit: taxId,
@@ -106,10 +114,10 @@ export function createWsfeBackend() {
           CbteHasta: detail.CbteHasta,
           CbteFch: detail.CbteFch,
           Resultado: result,
-          ...("issue" in outcome
+          ...(issue && !forRequest
             ? {
                 Observaciones: {
-                  Obs: { Code: outcome.issue.code, Msg: outcome.issue.message },
+                  Obs: { Code: issue.code, Msg: issue.message },
                 },
               }
             : {}),
@@ -117,6 +125,9 @@ export function createWsfeBackend() {
           CAEFchVto: voucher?.FchVto ?? "",
         },
       },
+      ...(issue && forRequest
+        ? { Errors: { Err: { Code: issue.code, Msg: issue.message } } }
+        : {}),
     });
   }
 

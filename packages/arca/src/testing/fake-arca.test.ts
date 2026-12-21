@@ -105,7 +105,14 @@ describe("createFakeArca() outcomes", () => {
     arca.rejectNext({ code: "10015", message: "Documento inválido" });
     expect(await client.issue(sale, a)).toMatchObject({
       kind: "rejected",
-      issues: [{ code: "10015", message: "Documento inválido" }],
+      issues: [
+        {
+          code: "10015",
+          message: "Documento inválido",
+          source: "observation",
+          resultLevel: "detail",
+        },
+      ],
     });
     expect(arca.vouchers).toEqual([]);
     expect(await client.issue(otherSale, b)).toMatchObject({
@@ -368,7 +375,10 @@ describe("createFakeArca() scope", () => {
     await client.issue({ ...sale, date: "2026-09-15" }, a);
     expect(
       await client.issue({ ...otherSale, date: "2026-09-13" }, b)
-    ).toMatchObject({ kind: "rejected", issues: [{ code: "10016" }] });
+    ).toMatchObject({
+      kind: "rejected",
+      issues: [{ code: "10016", source: "error", resultLevel: "header" }],
+    });
     expect(arca.vouchers).toMatchObject([
       { date: "2026-09-15", caeExpiry: "2026-09-25" },
     ]);

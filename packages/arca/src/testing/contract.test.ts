@@ -27,7 +27,12 @@ const responsableInscripto: IssueInput = {
   items: [{ gross: 100, vat: 21 }],
 };
 
-async function scenario(client: ArcaClient, input: IssueInput) {
+async function scenario(
+  client: ArcaClient,
+  input: IssueInput,
+  // ARCA rejects the exchange rate by itself. The fake has to be told.
+  breakRule: () => void = () => undefined
+) {
   const { salesPoint } = input;
   const { voucherType } = client.preview(input);
   const sequence = { salesPoint, voucherType };
@@ -43,6 +48,15 @@ async function scenario(client: ArcaClient, input: IssueInput) {
     throw new Error(`Expected a rejection, got ${skipped.kind}.`);
   }
   expect(skipped.issues).toMatchObject([{ code: "10016" }]);
+  breakRule();
+  const broken = await client.issue(
+    { ...input, currency: "USD", exchangeRate: "1" },
+    { include }
+  );
+  if (broken.kind !== "rejected") {
+    throw new Error(`Expected a rejection, got ${broken.kind}.`);
+  }
+  expect(broken.issues).toMatchObject([{ code: "10119" }]);
   const found = await client.wsfe.lookupVoucher({
     ...sequence,
     number: last + 1,
@@ -55,7 +69,8 @@ async function scenario(client: ArcaClient, input: IssueInput) {
   expect(missing.kind).toBe("not_found");
   return {
     authorized: shape(issued.authorization.rawResponse),
-    rejected: shape(skipped.authorization.rawResponse),
+    outOfSequence: shape(skipped.authorization.rawResponse),
+    brokenRule: shape(broken.authorization.rawResponse),
     found: shape(found.raw),
     missing: shape(missing.raw),
   };
@@ -84,11 +99,16 @@ function written(text: string): string {
   return Number.isNaN(Number(text)) ? "text" : "number";
 }
 
-// Until a run against homologación confirms it, this only pins the fake.
+function fakeScenario(input: IssueInput) {
+  const arca = createFakeArca();
+  return scenario(arca.createClient(), input, () =>
+    arca.rejectNext({ code: "10119", message: "Tipo de cambio fuera de rango" })
+  );
+}
+
+// The shapes homologación returned on 2026-12-21.
 it("keeps the shape of the fake's answers", async () => {
-  expect(
-    await scenario(createFakeArca().createClient(), monotributo)
-  ).toMatchInlineSnapshot(`
+  expect(await fakeScenario(monotributo)).toMatchInlineSnapshot(`
     {
       "authorized": {
         "FeCabResp.CantReg": "number",
@@ -108,35 +128,7 @@ it("keeps the shape of the fake's answers", async () => {
         "FeDetResp.FECAEDetResponse.DocTipo": "number",
         "FeDetResp.FECAEDetResponse.Resultado": "text",
       },
-      "found": {
-        "ResultGet.CbteDesde": "number",
-        "ResultGet.CbteFch": "8 digits",
-        "ResultGet.CbteHasta": "number",
-        "ResultGet.CbteTipo": "number",
-        "ResultGet.CodAutorizacion": "14 digits",
-        "ResultGet.Concepto": "number",
-        "ResultGet.CondicionIVAReceptorId": "number",
-        "ResultGet.DocNro": "number",
-        "ResultGet.DocTipo": "number",
-        "ResultGet.EmisionTipo": "text",
-        "ResultGet.FchProceso": "14 digits",
-        "ResultGet.FchVto": "8 digits",
-        "ResultGet.ImpIVA": "number",
-        "ResultGet.ImpNeto": "number",
-        "ResultGet.ImpOpEx": "number",
-        "ResultGet.ImpTotConc": "number",
-        "ResultGet.ImpTotal": "number",
-        "ResultGet.ImpTrib": "number",
-        "ResultGet.MonCotiz": "number",
-        "ResultGet.MonId": "text",
-        "ResultGet.PtoVta": "number",
-        "ResultGet.Resultado": "text",
-      },
-      "missing": {
-        "Errors.Err.Code": "number",
-        "Errors.Err.Msg": "text",
-      },
-      "rejected": {
+      "brokenRule": {
         "FeCabResp.CantReg": "number",
         "FeCabResp.CbteTipo": "number",
         "FeCabResp.Cuit": "number",
@@ -154,6 +146,57 @@ it("keeps the shape of the fake's answers", async () => {
         "FeDetResp.FECAEDetResponse.DocTipo": "number",
         "FeDetResp.FECAEDetResponse.Observaciones.Obs.Code": "number",
         "FeDetResp.FECAEDetResponse.Observaciones.Obs.Msg": "text",
+        "FeDetResp.FECAEDetResponse.Resultado": "text",
+      },
+      "found": {
+        "ResultGet.CbteDesde": "number",
+        "ResultGet.CbteFch": "8 digits",
+        "ResultGet.CbteHasta": "number",
+        "ResultGet.CbteTipo": "number",
+        "ResultGet.CodAutorizacion": "14 digits",
+        "ResultGet.Concepto": "number",
+        "ResultGet.CondicionIVAReceptorId": "number",
+        "ResultGet.DocNro": "number",
+        "ResultGet.DocTipo": "number",
+        "ResultGet.EmisionTipo": "text",
+        "ResultGet.FchProceso": "14 digits",
+        "ResultGet.FchServDesde": "empty",
+        "ResultGet.FchServHasta": "empty",
+        "ResultGet.FchVto": "8 digits",
+        "ResultGet.FchVtoPago": "empty",
+        "ResultGet.ImpIVA": "number",
+        "ResultGet.ImpNeto": "number",
+        "ResultGet.ImpOpEx": "number",
+        "ResultGet.ImpTotConc": "number",
+        "ResultGet.ImpTotal": "number",
+        "ResultGet.ImpTrib": "number",
+        "ResultGet.MonCotiz": "number",
+        "ResultGet.MonId": "text",
+        "ResultGet.PtoVta": "number",
+        "ResultGet.Resultado": "text",
+      },
+      "missing": {
+        "Errors.Err.Code": "number",
+        "Errors.Err.Msg": "text",
+      },
+      "outOfSequence": {
+        "Errors.Err.Code": "number",
+        "Errors.Err.Msg": "text",
+        "FeCabResp.CantReg": "number",
+        "FeCabResp.CbteTipo": "number",
+        "FeCabResp.Cuit": "number",
+        "FeCabResp.FchProceso": "14 digits",
+        "FeCabResp.PtoVta": "number",
+        "FeCabResp.Reproceso": "text",
+        "FeCabResp.Resultado": "text",
+        "FeDetResp.FECAEDetResponse.CAE": "empty",
+        "FeDetResp.FECAEDetResponse.CAEFchVto": "empty",
+        "FeDetResp.FECAEDetResponse.CbteDesde": "number",
+        "FeDetResp.FECAEDetResponse.CbteFch": "8 digits",
+        "FeDetResp.FECAEDetResponse.CbteHasta": "number",
+        "FeDetResp.FECAEDetResponse.Concepto": "number",
+        "FeDetResp.FECAEDetResponse.DocNro": "number",
+        "FeDetResp.FECAEDetResponse.DocTipo": "number",
         "FeDetResp.FECAEDetResponse.Resultado": "text",
       },
     }
@@ -177,9 +220,7 @@ it.runIf(againstArca)(
       salesPoint: Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1),
     };
     const real = await scenario(client, input);
-    expect(await scenario(createFakeArca().createClient(), input)).toEqual(
-      real
-    );
+    expect(await fakeScenario(input)).toEqual(real);
   },
   120_000
 );
