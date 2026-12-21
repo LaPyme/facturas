@@ -14,23 +14,21 @@ import { createFakeArca } from "../testing";
  * `ARCA_CONTRACT_SALES_POINT` and `ARCA_CONTRACT_ISSUER`.
  */
 const againstArca = process.env.ARCA_CONTRACT === "1";
-const salesPoint = Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1);
-const input: IssueInput =
-  process.env.ARCA_CONTRACT_ISSUER === "responsable_inscripto"
-    ? {
-        issuer: "responsable_inscripto",
-        salesPoint,
-        to: { condition: "consumidor_final" },
-        items: [{ gross: 100, vat: 21 }],
-      }
-    : {
-        issuer: "monotributo",
-        salesPoint,
-        to: { condition: "consumidor_final" },
-        items: [{ amount: 100 }],
-      };
+const monotributo: IssueInput = {
+  issuer: "monotributo",
+  salesPoint: 1,
+  to: { condition: "consumidor_final" },
+  items: [{ amount: 100 }],
+};
+const responsableInscripto: IssueInput = {
+  issuer: "responsable_inscripto",
+  salesPoint: 1,
+  to: { condition: "consumidor_final" },
+  items: [{ gross: 100, vat: 21 }],
+};
 
-async function scenario(client: ArcaClient) {
+async function scenario(client: ArcaClient, input: IssueInput) {
+  const { salesPoint } = input;
   const { voucherType } = client.preview(input);
   const sequence = { salesPoint, voucherType };
   const last = await client.lastAuthorized(sequence);
@@ -89,7 +87,7 @@ function written(text: string): string {
 // Until a run against homologación confirms it, this only pins the fake.
 it("keeps the shape of the fake's answers", async () => {
   expect(
-    await scenario(createFakeArca().createClient())
+    await scenario(createFakeArca().createClient(), monotributo)
   ).toMatchInlineSnapshot(`
     {
       "authorized": {
@@ -172,8 +170,16 @@ it.runIf(againstArca)(
     if (client.config.environment !== "test") {
       throw new Error("This scenario issues a voucher: use homologación.");
     }
-    const real = await scenario(client);
-    expect(await scenario(createFakeArca().createClient())).toEqual(real);
+    const input = {
+      ...(process.env.ARCA_CONTRACT_ISSUER === "responsable_inscripto"
+        ? responsableInscripto
+        : monotributo),
+      salesPoint: Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1),
+    };
+    const real = await scenario(client, input);
+    expect(await scenario(createFakeArca().createClient(), input)).toEqual(
+      real
+    );
   },
   120_000
 );
