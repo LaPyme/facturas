@@ -1,5 +1,12 @@
 # facturas
 
+## 0.31.0
+
+### Minor Changes
+
+- afac41f: `createFakeArca()` cubre las facturas de exportación. `issue()` con `export`, las notas E, `recover()` y `lookup()` corren contra la misma ARCA en memoria que las facturas locales, con el identificador de pedido que usa WSFEX para no autorizar dos veces. `wsfex.getExchangeRate()` responde siempre 1000 pesos. `arca.vouchers` junta los comprobantes locales y los de exportación en el orden en que se autorizaron.
+- 343e8fd: `facturas/testing` trae `createFakeArca()`, una ARCA en memoria para probar tu integración sin certificado ni conexión. Corre el `issue()`, el store y la recuperación reales, y te deja provocar los cuatro resultados: rechazar un comprobante, perder un pedido o su respuesta, tomar el número desde otro sistema o rechazar el ticket. `arca.vouchers` muestra lo que ARCA autorizó, para comprobar que nada se facturó dos veces. Cubre WSFE. Está en la guía [Probar tu integración](https://facturas-sdk.dev/guides/testing).
+
 ## 0.30.0
 
 ### Minor Changes
