@@ -7,7 +7,15 @@ type RedisClient = {
   set(key: string, value: string): Promise<unknown>;
   call?(...args: string[]): Promise<unknown>;
   del?(key: string): Promise<unknown>;
+  /** Upstash's script command; ioredis goes through `call("EVAL", ...)`. */
+  eval?(...args: never[]): unknown;
 };
+// The holder check and the change run as one script, so a process that wakes
+// after its lease expired can never extend or free the next holder's lease.
+const RENEW_SCRIPT =
+  'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("PEXPIRE", KEYS[1], ARGV[2]) end return 0';
+const RELEASE_SCRIPT =
+  'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0';
 /** Uses ioredis or Upstash without importing either driver. */
 export function createRedisStore(
   client: RedisClient,
@@ -26,8 +34,12 @@ export function createRedisStore(
   const upstashSet = client.set as (
     key: string,
     value: string,
-    options: { nx?: true; xx?: true; px?: number }
+    options: { nx: true; px?: number }
   ) => Promise<unknown>;
+  // Same for eval: ioredis's overloads differ, and only Upstash calls this one.
+  const upstashEval = client.eval as
+    | ((script: string, keys: string[], args: string[]) => Promise<unknown>)
+    | undefined;
   const read = async (key: string) => {
     const value = await client.get(key);
     if (value === null || value === undefined) {
@@ -37,7 +49,7 @@ export function createRedisStore(
     return typeof value === "string" ? value : JSON.stringify(value);
   };
   // A lease, so a crashed holder frees the key; a renewal keeps a live one.
-  const lease = (key: string, owner: string, mode: "nx" | "xx") =>
+  const acquire = (key: string, owner: string) =>
     storeCall(
       async () =>
         (flavor === "ioredis"
@@ -45,15 +57,23 @@ export function createRedisStore(
               "SET",
               key,
               owner,
-              mode.toUpperCase(),
+              "NX",
               "PX",
               String(ARCA_LEASE_MS)
             )
           : await upstashSet.call(client, key, owner, {
-              [mode]: true,
+              nx: true,
               px: ARCA_LEASE_MS,
             })) === "OK"
     );
+  const script = (source: string, key: string, args: string[]) =>
+    storeCall(async () => {
+      await (flavor === "ioredis"
+        ? client.call?.("EVAL", source, "1", key, ...args)
+        : upstashEval?.call(client, source, [key], args));
+    });
+  // Upstash runs scripts through eval; a client without it gets no lock.
+  const scripts = flavor === "ioredis" || typeof client.eval === "function";
   return {
     get: (key) => storeCall(() => read(key)),
     set: (key, value) =>
@@ -73,6 +93,10 @@ export function createRedisStore(
             storeCall(async () => {
               await client.del?.(key);
             }),
+        }
+      : {}),
+    ...(scripts
+      ? {
           withLock: <T>(
             key: string,
             fn: () => Promise<T>,
@@ -80,20 +104,10 @@ export function createRedisStore(
           ) =>
             withLease(
               {
-                acquire: (owner) => lease(key, owner, "nx"),
-                renew: async (owner) => {
-                  // Check and set: only the holder extends its own lease.
-                  if ((await storeCall(() => read(key))) === owner) {
-                    await lease(key, owner, "xx");
-                  }
-                },
-                release: async (owner) => {
-                  await storeCall(async () => {
-                    if ((await read(key)) === owner) {
-                      await client.del?.(key);
-                    }
-                  });
-                },
+                acquire: (owner) => acquire(key, owner),
+                renew: (owner) =>
+                  script(RENEW_SCRIPT, key, [owner, String(ARCA_LEASE_MS)]),
+                release: (owner) => script(RELEASE_SCRIPT, key, [owner]),
               },
               fn,
               options

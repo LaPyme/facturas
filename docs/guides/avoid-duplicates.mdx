@@ -99,9 +99,11 @@ const store = createRedisStore(redis);
 Un cliente con `call` usa ioredis `SET key value NX`. Si no, el adaptador usa
 Upstash `set(key, value, { nx: true })`. Usá un Redis persistente, sin desalojo de
 las claves de reserva: los registros no llevan TTL. El bloqueo de secuencia sí es
-una clave con vencimiento, tomada con `SET NX PX`, renovada mientras se la
-tiene y borrada solo si sigue siendo tuya. Necesita `del` en el cliente: sin
-`del`, el adaptador no expone `withLock` y la secuencia no se coordina.
+una clave con vencimiento, tomada con `SET NX PX`. La renovación y la
+liberación corren en un script Lua que verifica el dueño en el mismo paso, así
+un proceso que despierta con el bloqueo vencido no toca el del siguiente. Con
+Upstash necesita `eval` en el cliente: sin `eval`, el adaptador no expone
+`withLock` y la secuencia no se coordina.
 
 ## Archivos
 

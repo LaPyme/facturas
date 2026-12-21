@@ -105,7 +105,8 @@ export async function postXmlWithMetadata({
           ...createSafeErrorDiagnostic(error),
         }
       );
-      await delay(retryDelay);
+      // An abort during the wait ends it; the next attempt reports the abort.
+      await delay(retryDelay, signal);
     }
   }
 
@@ -137,11 +138,13 @@ async function postXmlOnce({
 
   return await new Promise((resolve, reject) => {
     let settled = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const settleResolve = (response: PostXmlResponse) => {
       if (settled) {
         return;
       }
       settled = true;
+      clearTimeout(deadline);
       resolve(response);
     };
     const settleReject = (error: ArcaTransportError) => {
@@ -149,6 +152,7 @@ async function postXmlOnce({
         return;
       }
       settled = true;
+      clearTimeout(deadline);
       reject(error);
     };
     const request = https.request(
@@ -241,7 +245,9 @@ async function postXmlOnce({
       }
     );
 
-    request.setTimeout(timeout, () => {
+    // The whole attempt, not only idle time: a response that keeps sending
+    // bytes slowly must still end. Unref'd, so it never holds a process open.
+    deadline = setTimeout(() => {
       const timeoutCause = new Error(
         `ARCA HTTP request timed out after ${timeout}ms`
       );
@@ -252,7 +258,8 @@ async function postXmlOnce({
         )
       );
       request.destroy(timeoutCause);
-    });
+    }, timeout);
+    deadline.unref?.();
 
     request.on("error", (error) => {
       settleReject(
@@ -289,8 +296,20 @@ function isXmlLikeResponse(body: string, contentType?: string): boolean {
   return body.trimStart().startsWith("<");
 }
 
-function delay(ms: number): Promise<void> {
+/** Waits between retries, and wakes early when the signal aborts. */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const wake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", wake);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", wake, { once: true });
   });
 }

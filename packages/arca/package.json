@@ -92,8 +92,8 @@
     "access": "public"
   },
   "dependencies": {
-    "fast-xml-parser": "^5.11.1",
-    "node-forge": "^1.4.0"
+    "fast-xml-parser": "^5.12.1",
+    "node-forge": "^1.4.5"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.13",
