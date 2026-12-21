@@ -441,7 +441,12 @@ export async function fakeArcaConsumerContract() {
   });
   await client.lastAuthorized({ salesPoint: 1, voucherType: 11 });
   lost.arriveLate();
-  arca.vouchers[0]?.cae satisfies string | undefined;
+  for (const voucher of arca.vouchers) {
+    voucher.cae satisfies string | undefined;
+    if ("voucherClass" in voucher && voucher.voucherClass === "E") {
+      voucher.requestId satisfies number | undefined;
+    }
+  }
   // @ts-expect-error A fake client has no environment to choose.
   arca.createClient({ environment: "production" });
 }

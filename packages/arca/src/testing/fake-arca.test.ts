@@ -4,7 +4,6 @@ import {
   ArcaLockTimeoutError,
   ArcaTransportError,
 } from "../errors";
-import type { ExportIssueInput } from "../services/issuance-wsfex";
 import type { IssueInput } from "../services/wsfe-derive";
 import { createMemoryStore } from "../store/memory";
 import { createFakeArca } from "../testing";
@@ -51,23 +50,6 @@ const detailed: IssueInput = {
       unitPrice: "100",
     },
   ],
-};
-const exported: ExportIssueInput = {
-  salesPoint: 2,
-  to: { country: 203, name: "Acme", address: "Rua 1", taxId: "1" },
-  export: { kind: "goods", incoterms: "FOB" },
-  items: [
-    {
-      description: "Yerba",
-      unit: 7,
-      quantity: 1,
-      unitPrice: "100",
-      amount: 10_000,
-    },
-  ],
-  currency: "USD",
-  exchangeRate: "1000",
-  paymentTerms: "Contado",
 };
 function setup() {
   const arca = createFakeArca();
@@ -410,7 +392,6 @@ describe("createFakeArca() scope", () => {
         client.issue(detailed, { ...options, service: "wsmtxca" })
       ).rejects.toMatchObject(refusal);
     }
-    await expect(client.issue(exported, a)).rejects.toMatchObject(refusal);
     for (const call of [
       () => client.wsfe.getServerStatus(),
       () => client.wsfe.getSalesPoints(),

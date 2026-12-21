@@ -4,6 +4,7 @@ import { ArcaConfigurationError, ArcaTransportError } from "../errors";
 import { abortable } from "../internal/abort";
 import type { PostXmlResponse, postXmlWithMetadata } from "../internal/http";
 import { parseSoapBody } from "../internal/xml";
+import type { ExportVoucherSummary } from "../services/issuance-wsfex";
 import { createPadronService } from "../services/padron";
 import { createWsfeService } from "../services/wsfe";
 import type { VoucherSummary } from "../services/wsfe-identity";
@@ -12,14 +13,19 @@ import { createWsmtxcaService } from "../services/wsmtxca";
 import { createSoapTransport } from "../soap";
 import type { ArcaStore } from "../store/types";
 import type { WsaaAuthModule } from "../wsaa";
+import { createLedger, type FakeArcaIssue } from "./ledger";
 import {
   createWsfeBackend,
-  type FakeArcaIssue,
   type FakeAuthorization,
-  failure,
+  wsfeFailure,
 } from "./wsfe-backend";
+import {
+  createWsfexBackend,
+  type FakeExport,
+  wsfexFailure,
+} from "./wsfex-backend";
 
-export type { FakeArcaIssue } from "./wsfe-backend";
+export type { FakeArcaIssue } from "./ledger";
 
 export type FakeArcaClientOptions = {
   /** The issuer's CUIT. `20123456786` when omitted. */
@@ -43,7 +49,7 @@ export type FakeArca = {
   /** A client of this ARCA. All of them see the same vouchers. */
   createClient(options?: FakeArcaClientOptions): ArcaClient;
   /** Everything ARCA authorized, oldest first, other systems' included. */
-  readonly vouchers: readonly VoucherSummary[];
+  readonly vouchers: readonly (VoucherSummary | ExportVoucherSummary)[];
   /** What was set up and has not happened yet, by method name. */
   readonly pending: readonly string[];
   /** ARCA rejects the next authorization with this rule. */
@@ -72,48 +78,61 @@ export type FakeArca = {
 
 type PostOptions = Parameters<typeof postXmlWithMetadata>[0];
 type Answer = PostXmlResponse | Promise<PostXmlResponse>;
-type FakeEvent<T> = { name: string; run: (request: T) => Answer };
-type Submission = FakeAuthorization & {
+/** One authorization on its way, whichever service it goes to. */
+type Submission = {
   signal?: AbortSignal;
   timeout?: number;
+  authorize(): Answer;
+  reject(issue: FakeArcaIssue): Answer;
+  refuseTicket(): Answer;
+  takeNumber(): void;
+};
+type FakeEvent = { name: string; run: (submission: Submission) => Answer };
+/** One consultation of a voucher ARCA may or may not have. */
+type Consultation = {
+  found: boolean;
+  answer(options?: { incomplete?: boolean }): PostXmlResponse;
 };
 
 const DEFAULT_TAX_ID = "20123456786";
-const TICKET_REFUSED: FakeArcaIssue = {
-  code: "600",
-  message: "ValidacionDeToken: token vencido",
-};
 
 /**
- * Creates an in-memory ARCA for tests. It covers WSFE: `issue()`, credit and
- * debit notes, `recover()`, `lookup()` and `lastAuthorized()`. It opens no
- * connection and reads no credentials. It checks numbering and nothing else,
- * so a voucher it authorizes may still be one ARCA rejects.
+ * Creates an in-memory ARCA for tests. It covers `issue()`, credit and debit
+ * notes, `recover()`, `lookup()` and `lastAuthorized()`, for domestic vouchers
+ * through WSFE and exports through WSFEX. It opens no connection and reads no
+ * credentials. It checks numbering and nothing else, so a voucher it
+ * authorizes may still be one ARCA rejects.
  */
 export function createFakeArca(): FakeArca {
-  const wsfe = createWsfeBackend();
-  const authorizations: FakeEvent<Submission>[] = [];
+  const ledger = createLedger();
+  const wsfe = createWsfeBackend(ledger);
+  const wsfex = createWsfexBackend(ledger);
+  const authorizations: FakeEvent[] = [];
   const lookups: { name: string; incomplete: boolean }[] = [];
   const numberReads: { name: string }[] = [];
 
   function authorize(submission: Submission): Answer {
     const event = authorizations.shift();
-    return event ? event.run(submission) : wsfe.authorize(submission);
+    return event ? event.run(submission) : submission.authorize();
   }
 
-  function lookup(body: WsfeRequest): PostXmlResponse {
-    const { CbteNro, ...coordinates } = body.FeCompConsReq;
-    const target = { taxId: body.Auth.Cuit, ...coordinates };
-    const number = Number(CbteNro);
+  function consult({ found, answer }: Consultation): PostXmlResponse {
     const [event] = lookups;
-    if (!event || (event.incomplete && !wsfe.has(target, number))) {
-      return wsfe.lookup(target, number);
+    if (!event || (event.incomplete && !found)) {
+      return answer();
     }
     lookups.shift();
     if (!event.incomplete) {
       throw connectionLost();
     }
-    return wsfe.lookup(target, number, { incomplete: true });
+    return answer({ incomplete: true });
+  }
+
+  function readNumber(answer: () => PostXmlResponse): PostXmlResponse {
+    if (numberReads.shift()) {
+      throw connectionLost();
+    }
+    return answer();
   }
 
   // Async, so a lost connection rejects like the real request does.
@@ -122,40 +141,118 @@ export function createFakeArca(): FakeArca {
     if (signal?.aborted) {
       throw aborted(signal);
     }
-    const body = parseSoapBody(options.body)[operation] as WsfeRequest;
+    const body = parseSoapBody(options.body)[operation];
+    return await (operation.startsWith("FEX")
+      ? postWsfex(operation, body as WsfexRequest, { signal, timeout })
+      : postWsfe(operation, body as WsfeRequest, { signal, timeout }));
+  }
+
+  function postWsfe(
+    operation: string,
+    body: WsfeRequest,
+    call: Pick<Submission, "signal" | "timeout">
+  ): Answer {
+    const taxId = body?.Auth?.Cuit;
     switch (operation) {
       case "FECompUltimoAutorizado":
-        if (numberReads.shift()) {
-          throw connectionLost();
-        }
-        return wsfe.lastNumber({
-          taxId: body.Auth.Cuit,
-          PtoVta: body.PtoVta,
-          CbteTipo: body.CbteTipo,
+        return readNumber(() =>
+          wsfe.lastNumber({
+            taxId,
+            PtoVta: body.PtoVta,
+            CbteTipo: body.CbteTipo,
+          })
+        );
+      case "FECompConsultar": {
+        const { CbteNro, ...coordinates } = body.FeCompConsReq;
+        const target = { taxId, ...coordinates };
+        const number = Number(CbteNro);
+        return consult({
+          found: wsfe.has(target, number),
+          answer: (options) => wsfe.lookup(target, number, options),
         });
-      case "FECompConsultar":
-        return lookup(body);
-      case "FECAESolicitar":
-        return await authorize({
-          taxId: body.Auth.Cuit,
+      }
+      case "FECAESolicitar": {
+        const request = {
+          taxId,
           header: body.FeCAEReq.FeCabReq,
           detail: body.FeCAEReq.FeDetReq.FECAEDetRequest,
-          signal,
-          timeout,
+        };
+        return authorize({
+          ...call,
+          authorize: () => wsfe.authorize(request),
+          reject: (issue) => wsfe.reject(request, issue),
+          refuseTicket: () =>
+            wsfeFailure(operation, {
+              code: "600",
+              message: "ValidacionDeToken: No valido token",
+            }),
+          takeNumber: () => wsfe.writeForeign(request),
         });
+      }
       default:
         throw notCovered(`WSFE ${operation}`);
     }
   }
 
-  const once = (name: string, run: FakeEvent<Submission>["run"]) => {
+  function postWsfex(
+    operation: string,
+    body: WsfexRequest,
+    call: Pick<Submission, "signal" | "timeout">
+  ): Answer {
+    const taxId = body?.Auth?.Cuit;
+    switch (operation) {
+      case "FEXGetLast_ID":
+        return wsfex.lastId(taxId);
+      case "FEXGetLast_CMP":
+        return readNumber(() =>
+          wsfex.lastNumber({
+            taxId,
+            salesPoint: body.Auth.Pto_venta,
+            voucherType: body.Auth.Cbte_Tipo,
+          })
+        );
+      case "FEXGetPARAM_Ctz":
+        return wsfex.exchangeRate(body.FchCotiz);
+      case "FEXGetCMP": {
+        const target = {
+          taxId,
+          salesPoint: body.Cmp.Punto_vta,
+          voucherType: body.Cmp.Cbte_tipo,
+        };
+        const number = Number(body.Cmp.Cbte_nro);
+        return consult({
+          found: wsfex.has(target, number),
+          answer: (options) => wsfex.lookup(target, number, options),
+        });
+      }
+      case "FEXAuthorize": {
+        const request = { taxId, voucher: body.Cmp };
+        return authorize({
+          ...call,
+          authorize: () => wsfex.authorize(request),
+          reject: (issue) => wsfex.reject(request, issue),
+          refuseTicket: () =>
+            wsfexFailure(operation, {
+              code: "1000",
+              message:
+                "Usuario no autorizado a realizar esta operacion. ValidacionDeToken: No valido token",
+            }),
+          takeNumber: () => wsfex.writeForeign(request),
+        });
+      }
+      default:
+        throw notCovered(`WSFEX ${operation}`);
+    }
+  }
+
+  const once = (name: string, run: FakeEvent["run"]) => {
     authorizations.push({ name, run });
   };
 
   return {
     createClient: (options) => createFakeClient(post, options),
     get vouchers() {
-      return wsfe.vouchers();
+      return [...ledger.vouchers];
     },
     get pending() {
       return [...authorizations, ...lookups, ...numberReads].map(
@@ -163,12 +260,12 @@ export function createFakeArca(): FakeArca {
       );
     },
     rejectNext(issue) {
-      once("rejectNext", (request) => wsfe.reject(request, issue));
+      once("rejectNext", (submission) => submission.reject(issue));
     },
     loseNextRequest() {
       let lost: Submission | undefined;
-      once("loseNextRequest", (request) => {
-        lost = request;
+      once("loseNextRequest", (submission) => {
+        lost = submission;
         throw connectionLost();
       });
       return {
@@ -178,13 +275,13 @@ export function createFakeArca(): FakeArca {
               "arriveLate() needs the lost request: no authorization was sent after loseNextRequest()."
             );
           }
-          wsfe.authorize(lost);
+          lost.authorize();
         },
       };
     },
     loseNextResponse() {
-      once("loseNextResponse", (request) => {
-        wsfe.authorize(request);
+      once("loseNextResponse", (submission) => {
+        submission.authorize();
         throw connectionLost();
       });
     },
@@ -203,13 +300,13 @@ export function createFakeArca(): FakeArca {
       });
     },
     takeNextNumber() {
-      once("takeNextNumber", (request) => {
-        wsfe.writeForeign(request);
-        return wsfe.authorize(request);
+      once("takeNextNumber", (submission) => {
+        submission.takeNumber();
+        return submission.authorize();
       });
     },
     rejectNextTicket() {
-      once("rejectNextTicket", () => failure("FECAESolicitar", TICKET_REFUSED));
+      once("rejectNextTicket", (submission) => submission.refuseTicket());
     },
     failNextLookup({ incomplete = false } = {}) {
       lookups.push({ name: "failNextLookup", incomplete });
@@ -230,6 +327,13 @@ type WsfeRequest = {
     FeCabReq: FakeAuthorization["header"];
     FeDetReq: { FECAEDetRequest: FakeAuthorization["detail"] };
   };
+};
+
+/** The fields the fake reads from a WSFEX request. */
+type WsfexRequest = {
+  Auth: { Cuit: string; Pto_venta: string; Cbte_Tipo: string };
+  FchCotiz?: string;
+  Cmp: FakeExport["voucher"] & { Cbte_tipo: string };
 };
 
 function createFakeClient(
@@ -258,7 +362,7 @@ function createFakeClient(
   const options = { config, auth, soap: createSoapTransport({ config, post }) };
   return assembleArcaClient(config, {
     wsfe: createWsfeService(options),
-    wsfex: uncovered("WSFEX", createWsfexService(options)),
+    wsfex: createWsfexService(options),
     wsmtxca: uncovered("WSMTXCA", createWsmtxcaService(options)),
     padron: uncovered("Padrón", createPadronService(options)),
   });
@@ -280,7 +384,7 @@ function uncovered<T extends object>(name: string, service: T): T {
 
 function notCovered(what: string): ArcaConfigurationError {
   return new ArcaConfigurationError(
-    `createFakeArca() does not cover ${what}. It covers issuing and looking up vouchers through WSFE.`
+    `createFakeArca() does not cover ${what}. It covers issuing and looking up vouchers through WSFE and WSFEX.`
   );
 }
 

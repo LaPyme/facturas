@@ -1,14 +1,15 @@
-import { getArcaServiceConfig } from "../config";
 import type { PostXmlResponse } from "../internal/http";
-import { buildSoapEnvelope } from "../internal/xml";
 import { mapWsfeVoucherInfo } from "../services/wsfe";
+import { toVoucherSummary } from "../services/wsfe-identity";
 import {
-  toVoucherSummary,
-  type VoucherSummary,
-} from "../services/wsfe-identity";
-
-/** A rejection as ARCA words it: its rule number and its text. */
-export type FakeArcaIssue = { code: string; message: string };
+  addDays,
+  compactDate,
+  entry,
+  type FakeArcaIssue,
+  type Ledger,
+  onePesoMore,
+  soapAnswer,
+} from "./ledger";
 
 /** One parsed `FECAESolicitar`. The parser leaves every value as text. */
 export type FakeAuthorization = {
@@ -33,26 +34,18 @@ const OUT_OF_SEQUENCE: FakeArcaIssue = {
     "El numero o fecha del comprobante no se corresponde con el proximo a autorizar. Consultar metodo FECompUltimoAutorizado.",
 };
 const CAE_VALID_DAYS = 10;
-const DAY_MS = 86_400_000;
 
 /**
  * The part of WSFE that numbering and recovery rest on: each sequence takes
  * only its next number, dated no earlier than its last voucher, and keeps what
  * it authorized. It checks no other ARCA rule.
  */
-export function createWsfeBackend() {
+export function createWsfeBackend(ledger: Ledger) {
   const sequences = new Map<string, StoredVoucher[]>();
-  const authorized: StoredVoucher[] = [];
 
   function sequence({ taxId, PtoVta, CbteTipo }: FakeSequence) {
     const key = [taxId, Number(PtoVta), Number(CbteTipo)].join(":");
-    const known = sequences.get(key);
-    if (known) {
-      return known;
-    }
-    const created: StoredVoucher[] = [];
-    sequences.set(key, created);
-    return created;
+    return entry(sequences, key, () => []);
   }
 
   function write(request: FakeAuthorization): StoredVoucher | undefined {
@@ -72,8 +65,7 @@ export function createWsfeBackend() {
       FchVtoPago: "",
       ...detail,
       Resultado: "A",
-      // A real CAE never starts like this, so a fake one is easy to spot.
-      CodAutorizacion: `9999${String(authorized.length + 1).padStart(10, "0")}`,
+      CodAutorizacion: ledger.nextCae(),
       EmisionTipo: "CAE",
       FchVto: addDays(detail.CbteFch, CAE_VALID_DAYS),
       FchProceso: processedAt(),
@@ -81,7 +73,7 @@ export function createWsfeBackend() {
       CbteTipo: header.CbteTipo,
     };
     vouchers.push(voucher);
-    authorized.push(voucher);
+    ledger.record(toVoucherSummary(mapWsfeVoucherInfo(voucher)));
     return voucher;
   }
 
@@ -132,11 +124,6 @@ export function createWsfeBackend() {
   }
 
   return {
-    /** What ARCA holds, oldest first, as `lookup()` reports it. */
-    vouchers: (): VoucherSummary[] =>
-      authorized.map((voucher) =>
-        toVoucherSummary(mapWsfeVoucherInfo(voucher))
-      ),
     authorize(request: FakeAuthorization): PostXmlResponse {
       const voucher = write(request);
       return answerAuthorization(
@@ -178,7 +165,7 @@ export function createWsfeBackend() {
     ): PostXmlResponse {
       const voucher = sequence(target)[number - 1];
       if (!voucher) {
-        return failure("FECompConsultar", {
+        return wsfeFailure("FECompConsultar", {
           code: "602",
           message:
             "No existen datos en nuestros registros para los parametros ingresados.",
@@ -192,47 +179,18 @@ export function createWsfeBackend() {
 }
 
 /** An answer that carries only `Errors`, such as a refused ticket. */
-export function failure(
+export function wsfeFailure(
   operation: string,
   { code, message }: FakeArcaIssue
 ): PostXmlResponse {
   return answer(operation, { Errors: { Err: { Code: code, Msg: message } } });
 }
 
-/** ARCA's answer as XML, so the SDK reads it with the parser it always uses. */
-function answer(
-  operation: string,
-  result: Record<string, unknown>
-): PostXmlResponse {
-  const { namespace, soapVersion } = getArcaServiceConfig("wsfe");
-  return {
-    statusCode: 200,
-    contentType: "application/soap+xml; charset=utf-8",
-    body: buildSoapEnvelope(soapVersion, `${operation}Response`, namespace, {
-      [`${operation}Result`]: result,
-    }),
-  };
-}
-
-function onePesoMore(amount: string): string {
-  return (Number(amount) + 1).toFixed(2);
-}
-
-/** `YYYYMMDD` plus whole days. */
-function addDays(date: string, days: number): string {
-  const start = Date.UTC(
-    Number(date.slice(0, 4)),
-    Number(date.slice(4, 6)) - 1,
-    Number(date.slice(6, 8))
-  );
-  return compactDate(new Date(start + days * DAY_MS));
+function answer(operation: string, result: Record<string, unknown>) {
+  return soapAnswer("wsfe", operation, result);
 }
 
 function processedAt(): string {
   const now = new Date();
   return `${compactDate(now)}${now.toISOString().slice(11, 19).replaceAll(":", "")}`;
-}
-
-function compactDate(date: Date): string {
-  return date.toISOString().slice(0, 10).replaceAll("-", "");
 }

@@ -86,11 +86,27 @@ emití la segunda en el mismo punto de venta. Si las dos tienen los mismos datos
 fiscales, la segunda queda `blocked`. Si son distintas, la segunda se lleva el
 número y la primera queda `superseded` cuando la repetís.
 
+## Exportación
+
+Las [facturas de exportación](/guides/export) usan la misma ARCA y los mismos
+métodos. Tres cosas cambian respecto de la tabla:
+
+- **`takeNextNumber()` da `conflict` también sin clave.** En exportación el SDK
+  siempre consulta quién tiene el número.
+- **No hay `blocked` ni `superseded`.** Si otra venta se llevó el número de una
+  exportación perdida, repetir la perdida da `conflict`.
+- **Repetir una clave ya autorizada vuelve a enviar el pedido.** ARCA reconoce el
+  identificador y devuelve el comprobante que ya tenía, aunque hayas preparado
+  un `rejectNext()`.
+
+`wsfex.getExchangeRate()` responde siempre 1000 pesos, para que los importes del
+test no cambien de un día a otro.
+
 ## Qué revisar al final
 
 - `arca.vouchers` tiene todo lo que ARCA autorizó, del más viejo al más nuevo, con
-  la misma forma que `lookup()`. Incluye los que tomó otro sistema con
-  `takeNextNumber()`.
+  la misma forma que `lookup()`. Incluye los de exportación y los que tomó otro
+  sistema con `takeNextNumber()`.
 - `arca.pending` nombra lo que preparaste y todavía no pasó. Si no está vacío, el
   test no probó lo que creías.
 
@@ -99,6 +115,6 @@ Los CAE falsos empiezan con `9999` y el entorno es siempre `test`.
 ## Qué no cubre
 
 Cubre `issue()`, las notas de crédito y débito, sus vistas previas, `recover()`,
-`lookup()` y `lastAuthorized()` por WSFE. Las facturas de exportación, WSMTXCA, el
-Padrón y los catálogos lanzan `ArcaConfigurationError` con un mensaje que lo
-aclara.
+`lookup()` y `lastAuthorized()`, por WSFE y por WSFEX. WSMTXCA, el Padrón y los
+catálogos, como `wsfex.getUnits()` o `wsfex.getSalesPoints()`, lanzan
+`ArcaConfigurationError` con un mensaje que lo aclara.
