@@ -46,6 +46,7 @@ const entrypoints = [
   ],
   ["facturas/errors", [...publicErrorClasses, "isArcaAuthenticationError"]],
   ["facturas/padron", ["createPadronService"]],
+  ["facturas/testing", ["createFakeArca"]],
   ["facturas/types", []],
   ["facturas/wsfe", ["createWsfeService"]],
   ["facturas/wsmtxca", ["createWsmtxcaService"]],
@@ -167,6 +168,21 @@ const wsmtxcaAuthenticationError = await captureRejected(
 assertAuthenticationErrorIdentity(
   wsmtxcaAuthenticationError,
   "facturas/wsmtxca"
+);
+
+// The fake has to throw the errors an application already catches.
+const { createFakeArca } = importedEntrypoints.get("facturas/testing");
+const fakeArca = createFakeArca();
+fakeArca.failNextNumberRead();
+const fakeTransportError = await captureRejected(
+  () =>
+    fakeArca.createClient().lastAuthorized({ salesPoint: 1, voucherType: 11 }),
+  "facturas/testing ArcaTransportError"
+);
+assertErrorIdentity(
+  fakeTransportError,
+  "ArcaTransportError",
+  "facturas/testing"
 );
 
 await assertCliBinResolves();

@@ -19,7 +19,7 @@ export const firstInvoicePrompt = `Emití una factura de prueba en homologación
 
 1. Armá el input con un importe chico y mostrame preview(input).amounts.sentTotal antes de emitir.
 2. Emití con issue() y tratá los cuatro resultados: authorized, rejected, indeterminate y conflict.
-3. Escribí tests para los cuatro resultados. Corré el typecheck y los tests.
+3. Escribí tests para los cuatro resultados con createFakeArca() de facturas/testing. Corré el typecheck y los tests.
 
 Decime qué pasó, el CAE si ARCA lo autorizó y qué no pudiste probar.`;
 

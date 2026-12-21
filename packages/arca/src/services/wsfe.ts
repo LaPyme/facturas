@@ -1406,7 +1406,10 @@ function parseWsfeLookupVoucherNumber(raw: Record<string, unknown>): number {
   return number;
 }
 
-function mapWsfeVoucherInfo(raw: Record<string, unknown>): WsfeVoucherInfo {
+/** Maps one `FECompConsultar` voucher, as the XML parser returns it. */
+export function mapWsfeVoucherInfo(
+  raw: Record<string, unknown>
+): WsfeVoucherInfo {
   const voucher: WsfeVoucherInfo = {
     voucherNumber: parseWsfeLookupVoucherNumber(raw),
     raw,

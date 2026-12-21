@@ -1,0 +1,104 @@
+---
+title: "Probar tu integración"
+description: "Una ARCA en memoria para probar los cuatro resultados de issue() sin certificado ni conexión."
+keywords: ["tests", "pruebas", "createFakeArca", "facturas/testing", "mock"]
+---
+
+`createFakeArca()` crea una ARCA en memoria. Tu código usa el mismo `issue()` de
+siempre, con la numeración, el store y la recuperación reales. Solo cambia
+quién contesta del otro lado. No necesita certificado, no lee variables de
+entorno y no abre conexiones.
+
+<Warning>
+  No valida tus comprobantes. Controla el número y la fecha de cada secuencia y nada más, así que autoriza facturas que ARCA rechazaría. Antes de producción, emití en homologación.
+</Warning>
+
+## Un test
+
+```ts
+import { createMemoryStore } from "facturas";
+import { createFakeArca } from "facturas/testing";
+
+test("no factura dos veces si se pierde la respuesta", async () => {
+  const arca = createFakeArca();
+  const store = createMemoryStore();
+
+  arca.loseNextResponse(); // ARCA autoriza, pero la respuesta no llega
+  arca.failNextLookup(); // y la consulta que sigue también falla
+  const primera = await facturar(arca.createClient({ store }), venta);
+  expect(primera.kind).toBe("indeterminate");
+
+  // El proceso se reinicia: otro cliente, el mismo store y la misma ARCA.
+  const segunda = await facturar(arca.createClient({ store }), venta);
+  expect(segunda.kind).toBe("authorized");
+
+  expect(arca.vouchers).toHaveLength(1);
+});
+```
+
+`facturar()` es el código de tu aplicación. Recibe el cliente como parámetro, y
+por eso el test puede pasarle uno falso. Funciona con cualquier framework de
+tests. El ejemplo completo está en
+[examples/probar-integracion.ts](https://github.com/LaPyme/facturas/blob/main/examples/probar-integracion.ts).
+
+`createClient()` acepta `store` y `taxId`, que por defecto es `20123456786`. Creá
+una ARCA por test. Varios clientes de la misma ARCA ven los mismos
+comprobantes, y así simulás un reinicio, dos procesos o dos emisores.
+
+## Qué puede pasar
+
+Cada método prepara algo que ocurre una vez, en el próximo pedido de su tipo.
+Ninguno elige el resultado: lo decide el SDK, como con la ARCA real.
+
+| Lo que preparás | Lo que devuelve `issue()` |
+| --- | --- |
+| Nada | `authorized` |
+| `rejectNext({ code, message })` | `rejected` con ese código |
+| `loseNextResponse()` | `authorized` con `recoveredByMatch: true` |
+| `loseNextRequest()` | `indeterminate` con `not_found`. Repetir con la misma clave autoriza |
+| `loseNextResponse()` y `failNextLookup()` | `indeterminate` con `failed` |
+| `loseNextResponse()` y `failNextLookup({ incomplete: true })` | `indeterminate` con `incomplete` |
+| `hangNextRequest()` y tu `abortSignal` corta | `indeterminate` con `aborted` |
+| `takeNextNumber()`, con `idempotencyKey` | `conflict` |
+| `takeNextNumber()`, sin clave | `rejected` con 10016 |
+| `rejectNextTicket()` | `authorized`, después de reenviar con otro ticket |
+| `failNextNumberRead()` | Lanza `ArcaTransportError` sin reservar ni enviar nada |
+
+- **Una respuesta perdida casi nunca termina en `indeterminate`.** El SDK consulta
+  el número enseguida y encuentra el comprobante. Para que quede abierto tiene
+  que fallar también la consulta.
+- **Si otro sistema toma el número, solo una llamada con clave devuelve
+  `conflict`.** Sin clave es un rechazo común.
+
+`loseNextRequest()` devuelve un objeto con `arriveLate()`, que entrega ese pedido
+más tarde. Sirve para probar que `recover()` encuentra el comprobante:
+
+```ts
+const perdido = arca.loseNextRequest();
+await facturar(cliente, venta); // indeterminate, not_found
+perdido.arriveLate();
+await cliente.recover(venta.id); // authorized
+```
+
+`blocked` y `superseded` necesitan dos ventas con el mismo store, cada una con su
+`idempotencyKey`. Perdé el pedido de la primera y
+emití la segunda en el mismo punto de venta. Si las dos tienen los mismos datos
+fiscales, la segunda queda `blocked`. Si son distintas, la segunda se lleva el
+número y la primera queda `superseded` cuando la repetís.
+
+## Qué revisar al final
+
+- `arca.vouchers` tiene todo lo que ARCA autorizó, del más viejo al más nuevo, con
+  la misma forma que `lookup()`. Incluye los que tomó otro sistema con
+  `takeNextNumber()`.
+- `arca.pending` nombra lo que preparaste y todavía no pasó. Si no está vacío, el
+  test no probó lo que creías.
+
+Los CAE falsos empiezan con `9999` y el entorno es siempre `test`.
+
+## Qué no cubre
+
+Cubre `issue()`, las notas de crédito y débito, sus vistas previas, `recover()`,
+`lookup()` y `lastAuthorized()` por WSFE. Las facturas de exportación, WSMTXCA, el
+Padrón y los catálogos lanzan `ArcaConfigurationError` con un mensaje que lo
+aclara.

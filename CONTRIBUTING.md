@@ -59,6 +59,17 @@ node packages/arca/bin/facturas.mjs check
 La guía del [CLI](./docs/getting-started/cli.mdx) explica `init`, `check` e
 `issue`.
 
+`createFakeArca()` tiene que contestar como ARCA. Si cambiás lo que responde,
+comparalo con homologación. El comando emite una factura de ARS 1, lee las
+variables `ARCA_*` de tu entorno y compara los campos de cada respuesta:
+
+```bash
+ARCA_CONTRACT_SALES_POINT=1 pnpm --filter facturas test:contract
+```
+
+Con un certificado de responsable inscripto, sumá
+`ARCA_CONTRACT_ISSUER=responsable_inscripto`.
+
 ## Pull requests
 
 - `main` está protegida. Todo cambio entra por pull request y necesita CI en

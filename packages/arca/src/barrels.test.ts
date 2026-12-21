@@ -6,6 +6,8 @@ import * as padronBarrel from "./padron";
 import { createPadronService } from "./services/padron";
 import { createWsfeService } from "./services/wsfe";
 import { createWsmtxcaService } from "./services/wsmtxca";
+import * as testingBarrel from "./testing";
+import { createFakeArca } from "./testing/fake-arca";
 import * as wsfeBarrel from "./wsfe";
 import * as wsmtxcaBarrel from "./wsmtxca";
 
@@ -22,6 +24,8 @@ describe("barrel exports", () => {
     expect(padronBarrel.createPadronService).toBe(createPadronService);
     expect(wsfeBarrel.createWsfeService).toBe(createWsfeService);
     expect(wsmtxcaBarrel.createWsmtxcaService).toBe(createWsmtxcaService);
+    expect(testingBarrel.createFakeArca).toBe(createFakeArca);
+    expect(arca).not.toHaveProperty("createFakeArca");
     expect(arca.ARCA_ENVIRONMENTS).toEqual(["production", "test"]);
     expect(arca.ARCA_ENV_VARIABLES.environment).toBe("ARCA_ENVIRONMENT");
     expect(constantsBarrel.ARCA_VOUCHER_TYPES.FACTURA_B).toBe(6);
