@@ -267,10 +267,10 @@ arca.pending; // tiene que quedar vacío
 | `rejected` | `rejectNext({ code, message })` |
 | `indeterminate`, `not_found` | `loseNextRequest()` |
 | `indeterminate`, `failed` | `loseNextResponse()` y `failNextLookup()`. Sin la segunda, el SDK encuentra el comprobante y da `authorized` |
-| `conflict` | `takeNextNumber()`, con `idempotencyKey` |
+| `conflict` | `takeNextNumber()`, con `idempotencyKey`. En exportación, también sin clave |
 
-Cubre solo WSFE y no valida las reglas de ARCA: antes de producción, emití en
-homologación. Detalles en
+Cubre WSFE y exportación, y no valida las reglas de ARCA: antes de producción,
+emití en homologación. `wsfex.getExchangeRate()` responde siempre 1000. Detalles en
 [Probar tu integración](https://facturas-sdk.dev/guides/testing.md).
 
 ## Producción

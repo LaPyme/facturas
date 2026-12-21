@@ -1,17 +1,18 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type ArcaClient, createArcaClient } from "../client";
+import type { ExportIssueInput } from "../services/issuance-wsfex";
 import type { IssueInput } from "../services/wsfe-derive";
 import { createFileStore } from "../store/file";
 import { createFakeArca } from "../testing";
 
 /**
- * One scenario for two ARCAs. By default it runs against `createFakeArca()`.
- * `pnpm --filter facturas test:contract` also runs it against homologación,
- * where it issues one voucher, and compares which fields come back and how
- * they are written. It reads the `ARCA_*` variables, plus
- * `ARCA_CONTRACT_SALES_POINT` and `ARCA_CONTRACT_ISSUER`.
+ * One domestic and one export scenario for two ARCAs. By default they run
+ * against `createFakeArca()`. `pnpm --filter facturas test:contract` also runs
+ * them against homologación, where each issues one voucher, and compares which
+ * fields come back and how they are written. It reads the `ARCA_*` variables,
+ * plus `ARCA_CONTRACT_SALES_POINT` and `ARCA_CONTRACT_ISSUER`.
  */
 const againstArca = process.env.ARCA_CONTRACT === "1";
 const monotributo: IssueInput = {
@@ -76,13 +77,79 @@ async function scenario(
   };
 }
 
+const goods: ExportIssueInput = {
+  salesPoint: 1,
+  to: { country: 203, name: "Prueba", address: "Rua 1", taxId: "TEST-1" },
+  export: { kind: "goods", incoterms: "FOB" },
+  items: [
+    {
+      description: "Producto de prueba",
+      unit: 7,
+      quantity: 1,
+      unitPrice: "1",
+      amount: 100,
+    },
+  ],
+  paymentTerms: "Contado",
+};
+
+async function exportScenario(
+  client: ArcaClient,
+  input: ExportIssueInput,
+  breakRule: () => void = () => undefined
+) {
+  const { salesPoint } = input;
+  const sequence = { salesPoint, voucherType: 19 as const };
+  const issued = await client.issue(input, {
+    include: { rawResponse: true, request: true },
+  });
+  if (issued.kind !== "authorized" || issued.recoveredByMatch) {
+    throw new Error(`Expected a direct authorization, got ${issued.kind}.`);
+  }
+  const { number } = issued.voucher;
+  const repeated = await client.wsfex.issue(issued.request);
+  expect(repeated).toMatchObject({ kind: "authorized", reprocessed: true });
+  const id = (await client.wsfex.getLastRequestId()) + 1;
+  const skipped = await client.wsfex.issue({
+    ...issued.request,
+    id,
+    number: number + 5,
+  });
+  expect(skipped).toMatchObject({ errors: [{ code: "1535" }] });
+  breakRule();
+  const broken = await client.wsfex.issue({
+    ...issued.request,
+    id,
+    number: number + 1,
+    currencyId: "DOL",
+    exchangeRate: "1",
+  });
+  expect(broken).toMatchObject({ errors: [{ code: "1667" }] });
+  const found = await client.wsfex.lookupVoucher({ ...sequence, number });
+  expect(found.kind).toBe("found");
+  const missing = await client.wsfex.lookupVoucher({
+    ...sequence,
+    number: number + 5,
+  });
+  expect(missing.kind).toBe("not_found");
+  return {
+    authorized: shape(issued.authorization.rawResponse),
+    repeated: shape(repeated.raw),
+    outOfSequence: shape(skipped.raw),
+    brokenRule: shape(broken.raw),
+    found: shape(found.raw),
+    missing: shape(missing.raw),
+  };
+}
+
 /** Every field of an answer with the way its value is written. */
 function shape(value: unknown, path = ""): Record<string, string> {
   if (value !== null && typeof value === "object") {
     return Object.assign(
       {},
       ...Object.entries(value)
-        .filter(([key]) => !key.startsWith("@_"))
+        // `FEXEvents` holds ARCA's notices of the day.
+        .filter(([key]) => !key.startsWith("@_") && key !== "FEXEvents")
         .map(([key, child]) => shape(child, path ? `${path}.${key}` : key))
     );
   }
@@ -203,9 +270,112 @@ it("keeps the shape of the fake's answers", async () => {
   `);
 });
 
-it.runIf(againstArca)(
-  "matches homologación field by field",
-  async () => {
+function fakeExportScenario(input: ExportIssueInput) {
+  const arca = createFakeArca();
+  return exportScenario(arca.createClient(), input, () =>
+    arca.rejectNext({ code: "1667", message: "Tipo de cambio fuera de rango" })
+  );
+}
+
+it("keeps the shape of the fake's export answers", async () => {
+  expect(await fakeExportScenario(goods)).toMatchInlineSnapshot(`
+    {
+      "authorized": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+        "FEXResultAuth.Cae": "14 digits",
+        "FEXResultAuth.Cbte_nro": "number",
+        "FEXResultAuth.Cbte_tipo": "number",
+        "FEXResultAuth.Cuit": "number",
+        "FEXResultAuth.Fch_cbte": "8 digits",
+        "FEXResultAuth.Fch_venc_Cae": "8 digits",
+        "FEXResultAuth.Id": "number",
+        "FEXResultAuth.Motivos_Obs": "empty",
+        "FEXResultAuth.Punto_vta": "number",
+        "FEXResultAuth.Reproceso": "text",
+        "FEXResultAuth.Resultado": "text",
+      },
+      "brokenRule": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+      },
+      "found": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+        "FEXResultGet.Cae": "14 digits",
+        "FEXResultGet.Cbte_nro": "number",
+        "FEXResultGet.Cbte_tipo": "number",
+        "FEXResultGet.Cliente": "text",
+        "FEXResultGet.Cuit_pais_cliente": "number",
+        "FEXResultGet.Domicilio_cliente": "text",
+        "FEXResultGet.Dst_cmp": "number",
+        "FEXResultGet.Fch_venc_Cae": "8 digits",
+        "FEXResultGet.Fecha_cbte": "8 digits",
+        "FEXResultGet.Forma_pago": "text",
+        "FEXResultGet.Id": "number",
+        "FEXResultGet.Id_impositivo": "text",
+        "FEXResultGet.Idioma_cbte": "number",
+        "FEXResultGet.Imp_total": "number",
+        "FEXResultGet.Incoterms": "text",
+        "FEXResultGet.Incoterms_Ds": "number",
+        "FEXResultGet.Items.Item.Pro_bonificacion": "number",
+        "FEXResultGet.Items.Item.Pro_codigo": "empty",
+        "FEXResultGet.Items.Item.Pro_ds": "text",
+        "FEXResultGet.Items.Item.Pro_precio_uni": "number",
+        "FEXResultGet.Items.Item.Pro_qty": "number",
+        "FEXResultGet.Items.Item.Pro_total_item": "number",
+        "FEXResultGet.Items.Item.Pro_umed": "number",
+        "FEXResultGet.Moneda_Id": "text",
+        "FEXResultGet.Moneda_ctz": "number",
+        "FEXResultGet.Motivos_Obs": "empty",
+        "FEXResultGet.Obs": "empty",
+        "FEXResultGet.Obs_comerciales": "empty",
+        "FEXResultGet.Permiso_existente": "text",
+        "FEXResultGet.Punto_vta": "number",
+        "FEXResultGet.Resultado": "text",
+        "FEXResultGet.Tipo_expo": "number",
+      },
+      "missing": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+        "FEXResultGet.Cbte_nro": "number",
+        "FEXResultGet.Cbte_tipo": "number",
+        "FEXResultGet.Cuit_pais_cliente": "number",
+        "FEXResultGet.Dst_cmp": "number",
+        "FEXResultGet.Id": "number",
+        "FEXResultGet.Idioma_cbte": "number",
+        "FEXResultGet.Imp_total": "number",
+        "FEXResultGet.Moneda_ctz": "number",
+        "FEXResultGet.Punto_vta": "number",
+        "FEXResultGet.Tipo_expo": "number",
+      },
+      "outOfSequence": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+      },
+      "repeated": {
+        "FEXErr.ErrCode": "number",
+        "FEXErr.ErrMsg": "text",
+        "FEXResultAuth.Cae": "14 digits",
+        "FEXResultAuth.Cbte_nro": "number",
+        "FEXResultAuth.Cbte_tipo": "number",
+        "FEXResultAuth.Cuit": "number",
+        "FEXResultAuth.Fch_cbte": "8 digits",
+        "FEXResultAuth.Fch_venc_Cae": "8 digits",
+        "FEXResultAuth.Id": "number",
+        "FEXResultAuth.Motivos_Obs": "empty",
+        "FEXResultAuth.Punto_vta": "number",
+        "FEXResultAuth.Reproceso": "text",
+        "FEXResultAuth.Resultado": "text",
+      },
+    }
+  `);
+});
+
+describe.runIf(againstArca)("homologación", () => {
+  const salesPoint = Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1);
+
+  function homologacion() {
     // The store only keeps the ticket: ARCA refuses a second login for minutes.
     const client = createArcaClient({
       store: createFileStore(join(tmpdir(), "facturas-contract")),
@@ -213,14 +383,23 @@ it.runIf(againstArca)(
     if (client.config.environment !== "test") {
       throw new Error("This scenario issues a voucher: use homologación.");
     }
+    return client;
+  }
+
+  it("answers a domestic voucher like the fake, field by field", async () => {
     const input = {
       ...(process.env.ARCA_CONTRACT_ISSUER === "responsable_inscripto"
         ? responsableInscripto
         : monotributo),
-      salesPoint: Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1),
+      salesPoint,
     };
-    const real = await scenario(client, input);
+    const real = await scenario(homologacion(), input);
     expect(await fakeScenario(input)).toEqual(real);
-  },
-  120_000
-);
+  }, 120_000);
+
+  it("answers an export like the fake, field by field", async () => {
+    const input = { ...goods, salesPoint };
+    const real = await exportScenario(homologacion(), input);
+    expect(await fakeExportScenario(input)).toEqual(real);
+  }, 120_000);
+});

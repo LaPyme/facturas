@@ -1356,7 +1356,9 @@ function readWsfexReprocessed(value: unknown): boolean | undefined {
 }
 
 /** `FEXGetCMP` in the facade's shape: amounts as numbers, rates exact. */
-function mapWsfexVoucherInfo(raw: Record<string, unknown>): WsfexVoucherInfo {
+export function mapWsfexVoucherInfo(
+  raw: Record<string, unknown>
+): WsfexVoucherInfo {
   const operation = "FEXGetCMP";
   const voucher: WsfexVoucherInfo = {
     voucherType: parseWsfexInteger(raw.Cbte_tipo ?? raw.Cbte_Tipo, {
