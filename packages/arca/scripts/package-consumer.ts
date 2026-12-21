@@ -20,6 +20,11 @@ import {
   ArcaAuthenticationError as SubpathAuthenticationError,
   ArcaInputError as SubpathInputError,
 } from "facturas/errors";
+import {
+  createFakeArca,
+  type FakeArca,
+  type LostRequest,
+} from "facturas/testing";
 import type {
   WsfeIssueInput as SubpathIssueInput,
   WsfeVoucherInput as SubpathVoucherInput,
@@ -426,4 +431,17 @@ export async function completeIssuanceConsumerContract(
   ) {
     recovery.request.comprobanteCAERequest.importeTotal satisfies number;
   }
+}
+
+export async function fakeArcaConsumerContract() {
+  const arca: FakeArca = createFakeArca();
+  const lost: LostRequest = arca.loseNextRequest();
+  const client: ReturnType<typeof createArcaClient> = arca.createClient({
+    taxId: "20123456786",
+  });
+  await client.lastAuthorized({ salesPoint: 1, voucherType: 11 });
+  lost.arriveLate();
+  arca.vouchers[0]?.cae satisfies string | undefined;
+  // @ts-expect-error A fake client has no environment to choose.
+  arca.createClient({ environment: "production" });
 }

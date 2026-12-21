@@ -7,6 +7,7 @@ export default defineConfig({
     index: "src/index.ts",
     errors: "src/errors.ts",
     padron: "src/padron.ts",
+    testing: "src/testing.ts",
     types: "src/types.ts",
     wsfe: "src/wsfe.ts",
     wsmtxca: "src/wsmtxca.ts",

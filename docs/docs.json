@@ -42,6 +42,7 @@
           "guides/export",
           "guides/avoid-duplicates",
           "guides/taxpayers",
+          "guides/testing",
           "guides/production",
           "guides/wsmtxca"
         ]

@@ -23,11 +23,14 @@ export type SoapTransport = {
 export type CreateSoapTransportOptions = {
   config: ArcaClientConfig;
   logger?: ArcaLogger;
+  /** Sends the HTTP request. `createFakeArca()` answers it in memory. */
+  post?: typeof postXmlWithMetadata;
 };
 
 export function createSoapTransport(
   options: CreateSoapTransportOptions
 ): SoapTransport {
+  const post = options.post ?? postXmlWithMetadata;
   return {
     async execute<TBody, TResult>(request: ArcaSoapExecutionOptions<TBody>) {
       const serviceConfig = getArcaServiceConfig(request.service);
@@ -59,7 +62,7 @@ export function createSoapTransport(
       });
 
       try {
-        const response = await postXmlWithMetadata({
+        const response = await post({
           url,
           body: xml,
           contentType,

@@ -6,8 +6,8 @@ keywords: ["WSFE", "WSFEX", "WSMTXCA", "Padrón", "catálogos", "consultas"]
 
 `client.wsfe`, `client.wsfex`, `client.wsmtxca` y `client.padron` son clientes técnicos que la
 fachada usa por debajo. Ahí viven las lecturas, los catálogos, el estado de los
-servicios y el Padrón. También son la costura que los tests de integración
-pueden reemplazar por un doble.
+servicios y el Padrón. Para probar tu aplicación sin llamar a ARCA, usá
+[`createFakeArca()`](/guides/testing) en vez de reemplazar estos módulos.
 
 Para toda emisión normal, usá `issue()`, `issueCreditNote()`,
 `issueDebitNote()` y sus vistas previas. Esos métodos reciben un único input de

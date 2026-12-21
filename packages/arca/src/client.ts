@@ -4,7 +4,11 @@ import {
   normalizeArcaClientConfig,
 } from "./config";
 import { createArcaLogger } from "./internal/logger";
-import type { ArcaClientOptions, ArcaEnvironment } from "./internal/types";
+import type {
+  ArcaClientConfig,
+  ArcaClientOptions,
+  ArcaEnvironment,
+} from "./internal/types";
 import { createPadronService, type PadronService } from "./services/padron";
 import {
   createVouchersService,
@@ -78,29 +82,37 @@ export function createArcaClient(config: ArcaClientOptions = {}): ArcaClient {
 
   const auth = createWsaaAuthModule({ config: normalizedConfig, logger });
   const soap = createSoapTransport({ config: normalizedConfig, logger });
-  const publicConfig = Object.freeze({
-    taxId: normalizedConfig.taxId,
-    environment: normalizedConfig.environment,
-    timeout: normalizedConfig.timeout,
-    retries: normalizedConfig.retries,
-    retryDelay: normalizedConfig.retryDelay,
+  const options = { config: normalizedConfig, auth, soap };
+  return assembleArcaClient(normalizedConfig, {
+    wsfe: createWsfeService(options),
+    wsfex: createWsfexService(options),
+    wsmtxca: createWsmtxcaService(options),
+    padron: createPadronService(options),
   });
+}
 
-  const wsfe = createWsfeService({ config: normalizedConfig, auth, soap });
-  const wsmtxca = createWsmtxcaService({
-    config: normalizedConfig,
-    auth,
-    soap,
-  });
-  const wsfex = createWsfexService({ config: normalizedConfig, auth, soap });
+/**
+ * Puts the facade on top of the service modules. Internal: `createArcaClient()`
+ * passes the ones that reach ARCA and `createFakeArca()` its own.
+ */
+export function assembleArcaClient(
+  config: ArcaClientConfig,
+  services: Pick<ArcaClient, "wsfe" | "wsfex" | "wsmtxca" | "padron">
+): ArcaClient {
   const vouchers = createVouchersService(
-    wsfe,
-    normalizedConfig,
-    wsmtxca,
-    wsfex
+    services.wsfe,
+    config,
+    services.wsmtxca,
+    services.wsfex
   );
   return {
-    config: publicConfig,
+    config: Object.freeze({
+      taxId: config.taxId,
+      environment: config.environment,
+      timeout: config.timeout,
+      retries: config.retries,
+      retryDelay: config.retryDelay,
+    }),
     issue: vouchers.issue,
     preview: vouchers.preview,
     issueCreditNote: vouchers.issueCreditNote,
@@ -110,9 +122,9 @@ export function createArcaClient(config: ArcaClientOptions = {}): ArcaClient {
     previewDebitNote: vouchers.previewDebitNote,
     lookup: vouchers.lookup,
     lastAuthorized: vouchers.lastAuthorized,
-    wsfe,
-    wsfex,
-    wsmtxca,
-    padron: createPadronService({ config: normalizedConfig, auth, soap }),
+    wsfe: services.wsfe,
+    wsfex: services.wsfex,
+    wsmtxca: services.wsmtxca,
+    padron: services.padron,
   };
 }

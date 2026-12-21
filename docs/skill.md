@@ -244,6 +244,35 @@ const nota = await arca.issueCreditNote(
 
 Detalles en [Notas de crédito y débito](https://facturas-sdk.dev/guides/credit-notes.md).
 
+## Tests
+
+`createFakeArca()` de `facturas/testing` es una ARCA en memoria. Corre el
+`issue()`, el store y la recuperación reales, sin certificado ni conexión. Pasale
+su cliente al código de la aplicación:
+
+```ts
+import { createMemoryStore } from "facturas";
+import { createFakeArca } from "facturas/testing";
+
+const arca = createFakeArca(); // una por test
+const cliente = arca.createClient({ store: createMemoryStore() });
+arca.takeNextNumber(); // otro sistema toma el número: conflict
+await facturar(cliente, venta);
+arca.vouchers; // lo que ARCA autorizó
+arca.pending; // tiene que quedar vacío
+```
+
+| Resultado | Cómo provocarlo |
+| --- | --- |
+| `rejected` | `rejectNext({ code, message })` |
+| `indeterminate`, `not_found` | `loseNextRequest()` |
+| `indeterminate`, `failed` | `loseNextResponse()` y `failNextLookup()`. Sin la segunda, el SDK encuentra el comprobante y da `authorized` |
+| `conflict` | `takeNextNumber()`, con `idempotencyKey` |
+
+Cubre solo WSFE y no valida las reglas de ARCA: antes de producción, emití en
+homologación. Detalles en
+[Probar tu integración](https://facturas-sdk.dev/guides/testing.md).
+
 ## Producción
 
 - Homologación y producción tienen certificados y puntos de venta propios. El
@@ -286,6 +315,7 @@ Cada página está también en `node_modules/facturas/docs/`, con la misma ruta.
 - [Notas de crédito y débito](https://facturas-sdk.dev/guides/credit-notes.md)
 - [Evitar duplicados](https://facturas-sdk.dev/guides/avoid-duplicates.md)
 - [Consultar contribuyentes en el Padrón](https://facturas-sdk.dev/guides/taxpayers.md)
+- [Probar tu integración](https://facturas-sdk.dev/guides/testing.md)
 - [Pasar a producción](https://facturas-sdk.dev/guides/production.md)
 - [Cliente, firmas y resultados](https://facturas-sdk.dev/reference/client.md)
 - [Configuración](https://facturas-sdk.dev/reference/configuration.md)

@@ -52,6 +52,7 @@
     "prepack": "pnpm build",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "vitest run --config vitest.config.ts",
+    "test:contract": "ARCA_CONTRACT=1 vitest run --config vitest.config.ts src/testing/contract.test.ts",
     "test:coverage": "vitest run --config vitest.config.ts --coverage",
     "check": "ultracite check",
     "check:exports": "pnpm build && node scripts/check-package-exports.mjs && tsc --project scripts/tsconfig.package-consumer.json --noEmit",
@@ -85,6 +86,10 @@
     "./padron": {
       "types": "./dist/padron.d.ts",
       "default": "./dist/padron.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.mjs"
     },
     "./package.json": "./package.json"
   },
