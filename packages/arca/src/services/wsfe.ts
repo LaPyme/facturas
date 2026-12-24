@@ -11,7 +11,7 @@ import {
   createArcaAuthenticationEvidence,
   executeWithAuthenticationRecovery,
 } from "../internal/authentication";
-import { toIsoDate } from "../internal/dates";
+import { toBuenosAiresTimestamp, toIsoDate } from "../internal/dates";
 import {
   isWithinArcaTolerance,
   normalizeArcaAmountToMinorUnits,
@@ -217,6 +217,54 @@ export type WsfeQuotation = {
   date: string;
 };
 
+/** The month and half-month one CAEA covers. */
+export type WsfeCaeaPeriod = {
+  /** `YYYY-MM`. */
+  period: string;
+  /** `1` runs from the 1st to the 15th and `2` from the 16th to month end. */
+  fortnight: 1 | 2;
+};
+
+/** A CAEA granted by ARCA. Every date is `YYYY-MM-DD`. */
+export type WsfeCaea = WsfeCaeaPeriod & {
+  caea: string;
+  validFrom: string;
+  validTo: string;
+  /** Last day to report the vouchers issued with it. */
+  reportBy: string;
+  processedAt?: string;
+  /** Warnings ARCA attaches to a granted CAEA, such as overdue reports. */
+  observations: ArcaFiscalIssue[];
+  raw: Record<string, unknown>;
+};
+
+/** Input for {@link WsfeService.reportCaeaVoucher}: one voucher already issued. */
+export type WsfeCaeaReportInput = WsfeIssueInput & {
+  caea: string;
+  /** The moment the voucher was issued, not the moment it is reported. */
+  generatedAt: Date;
+};
+
+/** Structured evidence from one attempt to report a voucher issued with CAEA. */
+export type WsfeCaeaReportOutcome =
+  | (Omit<
+      Extract<WsfeAuthorizationOutcome, { kind: "authorized" }>,
+      "kind" | "result" | "cae" | "caeExpiry"
+    > & { kind: "reported"; result: "A"; caea: string })
+  | Exclude<WsfeAuthorizationOutcome, { kind: "authorized" }>;
+
+/** A CAEA and one of the sales points that could have used it. */
+export type WsfeCaeaSalesPoint = {
+  caea: string;
+  salesPoint: number;
+};
+
+/** A CAEA reported as unused by one sales point. */
+export type WsfeCaeaUnused = WsfeCaeaSalesPoint & {
+  /** `YYYY-MM-DD`. */
+  processedAt?: string;
+};
+
 /** WSFE electronic invoicing service. */
 export type WsfeService = {
   /**
@@ -301,6 +349,50 @@ export type WsfeService = {
     forceRefresh?: boolean;
     abortSignal?: AbortSignal;
   }): Promise<WsfeVoucherLookupResult>;
+  /**
+   * Requests the CAEA of one fortnight, from five days before it starts. ARCA
+   * grants a single one, so asking again returns the CAEA already granted.
+   */
+  requestCaea(
+    input: WsfeCaeaPeriod & {
+      representedTaxId?: number | string;
+      forceRefresh?: boolean;
+      abortSignal?: AbortSignal;
+    }
+  ): Promise<WsfeCaea>;
+  /** Consults the CAEA of one fortnight, or `null` when none was granted. */
+  lookupCaea(
+    input: WsfeCaeaPeriod & {
+      representedTaxId?: number | string;
+      forceRefresh?: boolean;
+      abortSignal?: AbortSignal;
+    }
+  ): Promise<WsfeCaea | null>;
+  /**
+   * Reports one voucher already issued with CAEA: a single
+   * FECAEARegInformativo, without transport retries, returning structured
+   * evidence (`reported`, `rejected` or `indeterminate`) instead of throwing.
+   */
+  reportCaeaVoucher(input: WsfeCaeaReportInput): Promise<WsfeCaeaReportOutcome>;
+  /**
+   * Reports that a sales point issued nothing with a CAEA. `alreadyReported`
+   * is true when ARCA answers that it had been notified before.
+   */
+  reportCaeaUnused(
+    input: WsfeCaeaSalesPoint & {
+      representedTaxId?: number | string;
+      forceRefresh?: boolean;
+      abortSignal?: AbortSignal;
+    }
+  ): Promise<WsfeCaeaUnused & { alreadyReported: boolean }>;
+  /** Consults that report, or `null` when ARCA has none. */
+  lookupCaeaUnused(
+    input: WsfeCaeaSalesPoint & {
+      representedTaxId?: number | string;
+      forceRefresh?: boolean;
+      abortSignal?: AbortSignal;
+    }
+  ): Promise<WsfeCaeaUnused | null>;
 };
 
 export type CreateWsfeServiceOptions = {
@@ -563,7 +655,7 @@ export function createWsfeService(
       };
     } catch (error) {
       return {
-        outcome: createWsfeIndeterminateOutcome(error),
+        outcome: createWsfeIndeterminateOutcome(error, "FECAESolicitar"),
         error,
       };
     }
@@ -662,9 +754,163 @@ export function createWsfeService(
     };
   }
 
+  async function requestCaea({
+    period,
+    fortnight,
+    ...call
+  }: Parameters<WsfeService["requestCaea"]>[0]): Promise<WsfeCaea> {
+    const operation = "FECAEASolicitar";
+    const target = { period, fortnight };
+    const body = mapWsfeCaeaPeriod(target);
+    try {
+      return mapWsfeCaea(
+        operation,
+        target,
+        body,
+        await executeWsfeAuthenticatedOperation(operation, call, body)
+      );
+    } catch (error) {
+      if (!hasWsfeServiceCode(error, WSFE_CAEA_ALREADY_GRANTED)) {
+        throw error;
+      }
+      // The request above already renewed the ticket if the caller asked to.
+      const granted = await lookupCaea({
+        ...target,
+        ...call,
+        forceRefresh: false,
+      });
+      if (granted === null) {
+        throw error;
+      }
+      return granted;
+    }
+  }
+
+  async function lookupCaea({
+    period,
+    fortnight,
+    ...call
+  }: Parameters<WsfeService["lookupCaea"]>[0]): Promise<WsfeCaea | null> {
+    const operation = "FECAEAConsultar";
+    const target = { period, fortnight };
+    const body = mapWsfeCaeaPeriod(target);
+    try {
+      return mapWsfeCaea(
+        operation,
+        target,
+        body,
+        await executeWsfeAuthenticatedOperation(operation, call, body)
+      );
+    } catch (error) {
+      if (hasWsfeServiceCode(error, WSFE_NO_RESULTS)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async function reportCaeaVoucher({
+    data,
+    voucherNumber,
+    caea,
+    generatedAt,
+    ...call
+  }: WsfeCaeaReportInput): Promise<WsfeCaeaReportOutcome> {
+    const operation = "FECAEARegInformativo";
+    const normalizedInput = normalizeWsfeVoucherInput(data);
+    const requestData = {
+      ...mapWsfeVoucherInput(normalizedInput, voucherNumber),
+      CAEA: caea,
+      CbteFchHsGen: normalizeWsfeGeneratedAt(generatedAt),
+    };
+    assertWsfeCaea(caea);
+
+    try {
+      const result = await executeWsfeAuthenticatedRawOperation(
+        operation,
+        call,
+        {
+          FeCAEARegInfReq: {
+            FeCabReq: {
+              CantReg: 1,
+              PtoVta: normalizedInput.salesPoint,
+              CbteTipo: normalizedInput.voucherType,
+            },
+            FeDetReq: {
+              FECAEADetRequest: requestData,
+            },
+          },
+        },
+        0
+      );
+      return classifyWsfeCaeaReport(result, voucherNumber, caea);
+    } catch (error) {
+      return createWsfeIndeterminateOutcome(error, operation);
+    }
+  }
+
+  async function reportCaeaUnused({
+    caea,
+    salesPoint,
+    ...call
+  }: Parameters<WsfeService["reportCaeaUnused"]>[0]) {
+    const operation = "FECAEASinMovimientoInformar";
+    assertWsfeCaea(caea);
+    try {
+      const result = await executeWsfeAuthenticatedOperation(operation, call, {
+        PtoVta: salesPoint,
+        CAEA: caea,
+      });
+      if (normalizeWsfeResult(result.Resultado) !== "A") {
+        throw new ArcaInvalidSoapResponseError(
+          "WSFE did not confirm the CAEA as unused",
+          { service: "wsfe", operation }
+        );
+      }
+      return {
+        ...mapWsfeCaeaUnused(operation, { caea, salesPoint }, result),
+        alreadyReported: false,
+      };
+    } catch (error) {
+      if (hasWsfeServiceCode(error, WSFE_CAEA_UNUSED_ALREADY_REPORTED)) {
+        return { caea, salesPoint, alreadyReported: true };
+      }
+      throw error;
+    }
+  }
+
+  async function lookupCaeaUnused({
+    caea,
+    salesPoint,
+    ...call
+  }: Parameters<
+    WsfeService["lookupCaeaUnused"]
+  >[0]): Promise<WsfeCaeaUnused | null> {
+    const operation = "FECAEASinMovimientoConsultar";
+    assertWsfeCaea(caea);
+    try {
+      const result = await executeWsfeAuthenticatedOperation(operation, call, {
+        CAEA: caea,
+        PtoVta: salesPoint,
+      });
+      const [entry] = getWsfeResultEntries(result, "FECAEASinMov");
+      return mapWsfeCaeaUnused(operation, { caea, salesPoint }, entry ?? {});
+    } catch (error) {
+      if (hasWsfeServiceCode(error, WSFE_CAEA_UNUSED_NOT_FOUND)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   return {
     issue,
     getNextVoucherNumber,
+    requestCaea,
+    lookupCaea,
+    reportCaeaVoucher,
+    reportCaeaUnused,
+    lookupCaeaUnused,
     async getSalesPoints({ representedTaxId, forceRefresh } = {}) {
       const operation = "FEParamGetPtosVenta";
       const result = await executeWithAuthenticationRecovery({
@@ -1322,6 +1568,110 @@ function mapWsfeSalesPoint(raw: unknown): WsfeSalesPoint {
   };
 }
 
+function mapWsfeCaeaPeriod({ period, fortnight }: WsfeCaeaPeriod) {
+  if (typeof period !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+    throw new ArcaInputError("Invalid WSFE period: expected YYYY-MM", {
+      code: "ARCA_INPUT_INVALID_DATE",
+      field: "period",
+      expected: "a YYYY-MM month",
+    });
+  }
+  if (fortnight !== 1 && fortnight !== 2) {
+    throw new ArcaInputError("Invalid WSFE fortnight: expected 1 or 2", {
+      code: "ARCA_INPUT_INVALID_VALUE",
+      field: "fortnight",
+      expected: "1 or 2",
+    });
+  }
+  return { Periodo: Number(period.replace("-", "")), Orden: fortnight };
+}
+
+function assertWsfeCaea(caea: string) {
+  if (typeof caea !== "string" || !/^\d{14}$/.test(caea)) {
+    throw new ArcaInputError("Invalid WSFE caea: expected 14 digits", {
+      code: "ARCA_INPUT_INVALID_VALUE",
+      field: "caea",
+      expected: "14 digits",
+    });
+  }
+}
+
+/** Refuses an answer about another fortnight: its CAEA would not be valid. */
+function mapWsfeCaea(
+  operation: string,
+  target: WsfeCaeaPeriod,
+  { Periodo, Orden }: ReturnType<typeof mapWsfeCaeaPeriod>,
+  result: Record<string, unknown>
+): WsfeCaea {
+  const raw = toWsfeRecord(result.ResultGet) ?? {};
+  const caea = normalizeWsfeString(raw.CAEA);
+  const validFrom = toIsoDate(raw.FchVigDesde);
+  const validTo = toIsoDate(raw.FchVigHasta);
+  const reportBy = toIsoDate(raw.FchTopeInf);
+  if (
+    !(caea && validFrom && validTo && reportBy) ||
+    Number(raw.Periodo) !== Periodo ||
+    Number(raw.Orden) !== Orden
+  ) {
+    throw new ArcaInvalidSoapResponseError(
+      "WSFE did not return the CAEA of the requested fortnight",
+      { service: "wsfe", operation }
+    );
+  }
+  const granted: WsfeCaea = {
+    ...target,
+    caea,
+    validFrom,
+    validTo,
+    reportBy,
+    observations: extractWsfeObservations(raw, "observation", operation),
+    raw: result,
+  };
+  // The manual documents 8 digits in one operation and 14 in the other.
+  const processedAt = normalizeWsfeString(raw.FchProceso)?.slice(0, 8);
+  assignWsfeValue(granted, "processedAt", toIsoDate(processedAt));
+  return granted;
+}
+
+function mapWsfeCaeaUnused(
+  operation: string,
+  target: WsfeCaeaSalesPoint,
+  raw: Record<string, unknown>
+): WsfeCaeaUnused {
+  if (
+    normalizeWsfeString(raw.CAEA) !== target.caea ||
+    normalizeWsfeNumber(raw.PtoVta) !== target.salesPoint
+  ) {
+    throw new ArcaInvalidSoapResponseError(
+      "WSFE did not return the requested CAEA and sales point",
+      { service: "wsfe", operation }
+    );
+  }
+  const unused: WsfeCaeaUnused = { ...target };
+  assignWsfeValue(unused, "processedAt", toIsoDate(raw.FchProceso));
+  return unused;
+}
+
+function normalizeWsfeGeneratedAt(generatedAt: Date): string {
+  if (!(generatedAt instanceof Date) || Number.isNaN(generatedAt.getTime())) {
+    throw new ArcaInputError("Invalid WSFE generatedAt: expected a Date", {
+      code: "ARCA_INPUT_INVALID_DATE",
+      field: "generatedAt",
+      expected: "a valid Date",
+    });
+  }
+  return toBuenosAiresTimestamp(generatedAt);
+}
+
+function hasWsfeServiceCode(error: unknown, code: string): boolean {
+  return (
+    error instanceof ArcaServiceError &&
+    error.issues !== undefined &&
+    error.issues.length > 0 &&
+    error.issues.every((issue) => issue.code === code)
+  );
+}
+
 function mapWsfeCatalogEntry(
   raw: unknown,
   operation: string
@@ -1655,11 +2005,14 @@ function throwForWsfeOperationErrors(
   }
 }
 
-function normalizeWsfeDetailResponse(result: Record<string, unknown>) {
+function normalizeWsfeDetailResponse(
+  result: Record<string, unknown>,
+  key: "FECAEDetResponse" | "FECAEADetResponse"
+) {
   const detailResponse = result.FeDetResp as
     | Record<string, unknown>
     | undefined;
-  const rawDetail = detailResponse?.FECAEDetResponse;
+  const rawDetail = detailResponse?.[key];
 
   if (Array.isArray(rawDetail)) {
     return (rawDetail[0] as Record<string, unknown>) ?? {};
@@ -1672,69 +2025,21 @@ function classifyWsfeAuthorization(
   result: Record<string, unknown>,
   voucherNumber: number
 ): WsfeAuthorizationOutcome {
-  const operation = "FECAESolicitar";
-  const header = toWsfeRecord(result.FeCabResp) ?? {};
-  const detail = normalizeWsfeDetailResponse(result);
-  const headerResult = normalizeWsfeResult(header.Resultado);
-  const detailResult = normalizeWsfeResult(detail.Resultado);
-  const resultCode = detailResult ?? headerResult;
-  const resultLevel = getWsfeResultLevel(headerResult, detailResult);
-  const cae = normalizeWsfeString(detail.CAE);
-  const caeExpiry = normalizeWsfeString(detail.CAEFchVto);
-  const errors = extractWsfeGlobalIssues(result, operation, "header");
-  const observations = extractWsfeObservations(
-    detail,
-    detailResult === "R" ? "business" : "observation"
-  );
-  const hasInfrastructureError = errors.some(
-    (issue) => issue.category === "infrastructure"
-  );
-  const base = {
-    service: "wsfe" as const,
-    operation,
-    results: createWsfeResults(headerResult, detailResult),
-    errors,
-    observations,
-    raw: result,
-  };
+  const detail = normalizeWsfeDetailResponse(result, "FECAEDetResponse");
   const context: WsfeAuthorizationContext = {
-    base,
-    headerResult,
-    detailResult,
-    resultCode,
-    resultLevel,
-    cae,
-    caeExpiry,
+    ...readWsfeAuthorizationContext("FECAESolicitar", result, detail),
+    cae: normalizeWsfeString(detail.CAE),
+    caeExpiry: normalizeWsfeString(detail.CAEFchVto),
   };
 
-  if (hasContradictoryWsfeResults(context)) {
-    return createWsfeStructuredIndeterminate(context, "contradictory_response");
-  }
-
-  const authenticationError = classifyArcaAuthenticationIssues(errors, {
-    service: "wsfe",
-    operation,
-  });
-  if (
-    authenticationError &&
-    detailResult === undefined &&
-    headerResult !== "A" &&
-    headerResult !== "O" &&
-    !cae
-  ) {
-    return {
-      ...createWsfeStructuredIndeterminate(context, "authentication_rejected"),
-      authentication: createArcaAuthenticationEvidence(authenticationError),
-    };
-  }
-
-  if (hasInfrastructureError) {
-    return createWsfeStructuredIndeterminate(context, "incomplete_response");
+  const unproven = classifyWsfeUnprovenResponse(context);
+  if (unproven) {
+    return unproven;
   }
 
   if (isAuthorizedWsfeContext(context)) {
     return {
-      ...base,
+      ...context.base,
       kind: "authorized",
       result: "A",
       resultLevel: "detail",
@@ -1744,31 +2049,134 @@ function classifyWsfeAuthorization(
     };
   }
 
-  if (isRejectedWsfeDetailContext(context)) {
-    return {
-      ...base,
-      kind: "rejected",
-      result: "R",
-      resultLevel: "detail",
-    };
-  }
-
-  if (isRejectedWsfeHeaderContext(context)) {
-    return {
-      ...base,
-      kind: "rejected",
-      result: "R",
-      resultLevel: "header",
-    };
-  }
-
-  return createWsfeStructuredIndeterminate(
-    context,
-    hasWsfeCaeContradiction(context)
-      ? "contradictory_response"
-      : "incomplete_response"
+  return (
+    classifyWsfeRejection(context) ??
+    createWsfeStructuredIndeterminate(
+      context,
+      hasWsfeCaeContradiction(context)
+        ? "contradictory_response"
+        : "incomplete_response"
+    )
   );
 }
+
+/**
+ * ARCA repeats the CAEA it was sent in every detail, rejected ones included,
+ * so it proves nothing by itself and never fills the outcome's `cae`.
+ */
+function classifyWsfeCaeaReport(
+  result: Record<string, unknown>,
+  voucherNumber: number,
+  caea: string
+): WsfeCaeaReportOutcome {
+  const detail = normalizeWsfeDetailResponse(result, "FECAEADetResponse");
+  const context = readWsfeAuthorizationContext(
+    "FECAEARegInformativo",
+    result,
+    detail
+  );
+
+  const unproven = classifyWsfeUnprovenResponse(context);
+  if (unproven) {
+    return unproven;
+  }
+
+  if (context.detailResult === "A" && context.base.errors.length === 0) {
+    const reportedCaea = normalizeWsfeString(detail.CAEA);
+    if (reportedCaea === caea) {
+      return {
+        ...context.base,
+        kind: "reported",
+        result: "A",
+        resultLevel: "detail",
+        caea,
+        voucherNumber,
+      };
+    }
+    return createWsfeStructuredIndeterminate(
+      context,
+      reportedCaea ? "contradictory_response" : "incomplete_response"
+    );
+  }
+
+  return (
+    classifyWsfeRejection(context) ??
+    createWsfeStructuredIndeterminate(context, "incomplete_response")
+  );
+}
+
+function readWsfeAuthorizationContext(
+  operation: WsfeAuthorizationOperation,
+  result: Record<string, unknown>,
+  detail: Record<string, unknown>
+): WsfeAuthorizationContext {
+  const header = toWsfeRecord(result.FeCabResp) ?? {};
+  const headerResult = normalizeWsfeResult(header.Resultado);
+  const detailResult = normalizeWsfeResult(detail.Resultado);
+  return {
+    base: {
+      service: "wsfe",
+      operation,
+      results: createWsfeResults(headerResult, detailResult),
+      errors: extractWsfeGlobalIssues(result, operation, "header"),
+      observations: extractWsfeObservations(
+        detail,
+        detailResult === "R" ? "business" : "observation",
+        operation
+      ),
+      raw: result,
+    },
+    headerResult,
+    detailResult,
+    resultCode: detailResult ?? headerResult,
+    resultLevel: getWsfeResultLevel(headerResult, detailResult),
+  };
+}
+
+/** Answers that prove nothing, whatever else they carry. */
+function classifyWsfeUnprovenResponse(context: WsfeAuthorizationContext) {
+  if (hasContradictoryWsfeResults(context)) {
+    return createWsfeStructuredIndeterminate(context, "contradictory_response");
+  }
+
+  const { errors, operation } = context.base;
+  const authenticationError = classifyArcaAuthenticationIssues(errors, {
+    service: "wsfe",
+    operation,
+  });
+  if (
+    authenticationError &&
+    context.detailResult === undefined &&
+    context.headerResult !== "A" &&
+    context.headerResult !== "O" &&
+    !context.cae
+  ) {
+    return {
+      ...createWsfeStructuredIndeterminate(context, "authentication_rejected"),
+      authentication: createArcaAuthenticationEvidence(authenticationError),
+    };
+  }
+
+  if (errors.some((issue) => issue.category === "infrastructure")) {
+    return createWsfeStructuredIndeterminate(context, "incomplete_response");
+  }
+  return undefined;
+}
+
+function classifyWsfeRejection(
+  context: WsfeAuthorizationContext
+): Extract<WsfeAuthorizationOutcome, { kind: "rejected" }> | undefined {
+  const resultLevel = isRejectedWsfeDetailContext(context)
+    ? "detail"
+    : isRejectedWsfeHeaderContext(context)
+      ? "header"
+      : undefined;
+  return resultLevel === undefined
+    ? undefined
+    : { ...context.base, kind: "rejected", result: "R", resultLevel };
+}
+
+type WsfeAuthorizationOperation = "FECAESolicitar" | "FECAEARegInformativo";
 
 type WsfeAuthorizationContext = {
   base: {
@@ -1865,16 +2273,17 @@ function createWsfeResults(headerResult?: string, detailResult?: string) {
 }
 
 function createWsfeIndeterminateOutcome(
-  error: unknown
-): WsfeAuthorizationOutcome {
+  error: unknown,
+  operation: WsfeAuthorizationOperation
+): Extract<WsfeAuthorizationOutcome, { kind: "indeterminate" }> {
   const authenticationError = classifyArcaAuthenticationError(error, {
     service: "wsfe",
-    operation: "FECAESolicitar",
+    operation,
   });
   return {
     kind: "indeterminate",
     service: "wsfe",
-    operation: "FECAESolicitar",
+    operation,
     results: {},
     reason: authenticationError
       ? "authentication_rejected"
@@ -1933,15 +2342,17 @@ function extractWsfeGlobalIssues(
   resultLevel?: ArcaFiscalResultLevel
 ): ArcaFiscalIssue[] {
   const errorsContainer = toWsfeRecord(result.Errors);
+  const submitsVoucher =
+    operation === "FECAESolicitar" || operation === "FECAEARegInformativo";
   return normalizeWsfeIssueEntries(errorsContainer?.Err).map((entry) => ({
     service: "wsfe",
     operation,
     source: "error",
     category:
-      operation === "FECAESolicitar" &&
+      submitsVoucher &&
       WSFE_AUTHORIZATION_INFRASTRUCTURE_CODES.has(entry.code ?? "")
         ? "infrastructure"
-        : operation === "FECAESolicitar"
+        : submitsVoucher
           ? "business"
           : "unknown",
     ...(entry.code === undefined ? {} : { code: entry.code }),
@@ -1952,12 +2363,13 @@ function extractWsfeGlobalIssues(
 
 function extractWsfeObservations(
   detail: Record<string, unknown>,
-  category: ArcaFiscalIssue["category"]
+  category: ArcaFiscalIssue["category"],
+  operation: string
 ): ArcaFiscalIssue[] {
   const observationsContainer = toWsfeRecord(detail.Observaciones);
   return normalizeWsfeIssueEntries(observationsContainer?.Obs).map((entry) => ({
     service: "wsfe",
-    operation: "FECAESolicitar",
+    operation,
     source: "observation",
     category,
     ...(entry.code === undefined ? {} : { code: entry.code }),
@@ -2028,6 +2440,11 @@ function toWsfeRecord(value: unknown): Record<string, unknown> | undefined {
     ? (value as Record<string, unknown>)
     : undefined;
 }
+
+const WSFE_NO_RESULTS = "602";
+const WSFE_CAEA_ALREADY_GRANTED = "15008";
+const WSFE_CAEA_UNUSED_ALREADY_REPORTED = "1209";
+const WSFE_CAEA_UNUSED_NOT_FOUND = "10102";
 
 const WSFE_AUTHORIZATION_INFRASTRUCTURE_CODES = new Set([
   "500",
