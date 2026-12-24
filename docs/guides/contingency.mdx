@@ -1,0 +1,170 @@
+---
+title: "Contingencia con CAEA"
+description: "Seguí vendiendo cuando ARCA no responde: pedí el CAEA antes, emití con él e informá los comprobantes después."
+keywords: ["CAEA", "contingencia", "ARCA caído", "sin conexión", "FECAEARegInformativo"]
+---
+
+Un CAE se pide venta por venta. Un CAEA se pide una sola vez por quincena, por
+anticipado, y sirve para emitir cuando no podés llegar a ARCA. Los comprobantes
+se informan después. ARCA lo reserva para contingencias: la emisión normal
+sigue siendo `issue()`.
+
+Los métodos están en `client.wsfe`. El SDK habla con ARCA y clasifica lo que
+contesta. Tu aplicación decide cuándo entrar en contingencia, numera, guarda y
+vuelve a intentar.
+
+## Antes de empezar
+
+- **Un punto de venta aparte.** Tiene que ser del tipo CAEA para contingencias.
+  No sirve el que usás con `issue()`. `getSalesPoints()` lo muestra en
+  `emissionType`.
+- **El CAEA pedido de antemano.** Durante el corte ya no lo podés pedir. ARCA lo
+  otorga desde cinco días antes de cada quincena hasta su último día.
+
+```ts
+const caea = await arca.wsfe.requestCaea({ period: "2026-12", fortnight: 2 });
+
+caea.caea; // "99992026122000"
+caea.validFrom; // "2026-12-16"
+caea.validTo; // "2026-12-31"
+caea.reportBy; // "2027-01-05", el último día para informar
+```
+
+Hay un solo CAEA por quincena. Si ya lo tenías, `requestCaea()` devuelve el
+mismo, así que podés llamarlo todos los días desde una tarea programada. Guardalo
+en tu base: durante el corte tampoco lo podés consultar. Revisá
+`observations`: ahí ARCA avisa, por ejemplo, que debés informes de quincenas
+anteriores.
+
+## Emitir durante el corte
+
+Armá el pedido con `preview()`, que no llama a ARCA, y guardalo con su número
+antes de entregar el comprobante:
+
+```ts
+const { request, voucherType } = arca.preview({ ...venta, salesPoint: 62 });
+
+await guardar({
+  data: request,
+  voucherNumber: siguienteNumero(62, voucherType), // tu propia numeración
+  caea: caea.caea,
+  generatedAt: new Date(),
+});
+```
+
+- **Hacelo en el momento de la venta.** `preview()` calcula la fecha del día y
+  la valida contra la ventana de ARCA. Una semana después puede rechazarla.
+- **El número es tuyo.** `lastAuthorized()` cuenta solo lo que ya informaste.
+  Llevá una secuencia sin saltos por punto de venta y tipo de comprobante.
+- **La fecha tiene que caer dentro de la vigencia del CAEA.**
+- **Las notas necesitan conexión.** `previewCreditNote()` y `previewDebitNote()`
+  consultan el comprobante original en ARCA.
+
+En el comprobante impreso va el CAEA en lugar del CAE. Para el QR, pasale a
+`arcaQrUrl()` el CAEA en `cae` y `authorization: "CAEA"`.
+
+## Informar cuando vuelve
+
+```ts
+for (const pendiente of await pendientesEnOrden()) {
+  const resultado = await arca.wsfe.reportCaeaVoucher({
+    ...pendiente,
+    generatedAt: new Date(pendiente.generatedAt),
+  });
+  if (resultado.kind !== "reported") {
+    await revisar(pendiente, resultado);
+    break;
+  }
+  await marcarInformado(pendiente);
+}
+```
+
+`generatedAt` es un `Date` con el momento en que emitiste, no en el que informás.
+El SDK lo escribe en la hora argentina. Si lo guardaste como texto, volvé a
+armar el `Date` como en el ejemplo.
+
+Informá de a uno, por número y desde el más viejo. ARCA solo acepta el siguiente
+al último informado, así que un comprobante sin resolver frena a los que siguen.
+Podés informar desde el día siguiente a `validFrom` y hasta `reportBy`.
+
+Usá un solo proceso a la vez por punto de venta y tipo de comprobante. Con dos,
+uno puede corregir un comprobante que el otro ya informó.
+
+| Resultado | Qué pasó | Qué hacer |
+| --- | --- | --- |
+| `reported` | ARCA lo registró | Marcalo como informado |
+| `rejected` | No lo registró en este intento | Leé `errors` y `observations`. El código 703 se resuelve con una consulta. Para los demás, corregí el dato e informá de nuevo con el mismo número |
+| `indeterminate` | No se sabe si llegó | Consultá antes de volver a enviar |
+
+Si corregís un dato, el comprobante que ya entregaste queda distinto del que
+informás. Revisá con tu contador cómo resolverlo.
+
+`reportCaeaVoucher()` envía una sola vez y no consulta por su cuenta. No usa el
+`store` ni acepta `idempotencyKey`.
+
+### Después de `indeterminate` o de un 703
+
+ARCA contesta 703 cuando el número no es el que sigue. Pasa si faltó informar
+uno anterior y también si ese comprobante ya estaba informado, por ejemplo
+porque se perdió la respuesta. La consulta los distingue:
+
+```ts
+import { matchWsfeVoucherIdentity } from "facturas";
+
+const { data, voucherNumber, caea } = pendiente;
+const consulta = await arca.wsfe.lookupVoucher({
+  salesPoint: data.salesPoint,
+  voucherType: data.voucherType,
+  number: voucherNumber,
+});
+
+const yaInformado =
+  consulta.kind === "found" &&
+  consulta.voucher.cae === caea &&
+  matchWsfeVoucherIdentity(data, voucherNumber, consulta.voucher).matches;
+```
+
+- **Si coincide**, ya estaba informado. Marcalo y seguí.
+- **Si ARCA no lo tiene** (`not_found`), se puede enviar. Si venías de un 703,
+  informá primero el número que falta.
+- **Si está y no coincide**, no envíes nada más de esa secuencia hasta revisarlo.
+  Con `evidence: "conflict"`, el número lo tiene otro comprobante. Con
+  `"incomplete"`, a la respuesta le faltan datos para compararlo.
+
+## Si no lo usaste
+
+Un CAEA que un punto de venta no usó también se informa, a partir del día
+siguiente al inicio de la quincena:
+
+```ts
+const { alreadyReported } = await arca.wsfe.reportCaeaUnused({
+  caea: caea.caea,
+  salesPoint: 62,
+});
+```
+
+`alreadyReported` es `true` cuando ARCA contesta que ya estaba informado. Si ese
+punto de venta tiene comprobantes con el CAEA, lanza `ArcaServiceError` con el
+código 1202. Esperá a que termine la quincena y a no tener pendientes: después
+de informarlo sin uso, los comprobantes que falten quedan observados.
+
+## Probarlo sin ARCA
+
+[`createFakeArca()`](/guides/testing) otorga CAEA y recibe los informes. Los
+mismos métodos que provocan fallas en `issue()` sirven para
+`reportCaeaVoucher()`:
+
+```ts
+const arca = createFakeArca();
+arca.loseNextResponse(); // ARCA registra el comprobante y la respuesta se pierde
+await informarPendientes(arca.createClient());
+expect(arca.vouchers).toHaveLength(1);
+```
+
+## Qué no cubre
+
+- Detectar que ARCA está caído ni cambiar de CAE a CAEA.
+- Numerar, guardar o encolar los comprobantes.
+- Informar varios comprobantes en un solo pedido.
+- CAEA por WSMTXCA.
+- El PDF de `@facturas/pdf`, que dibuja comprobantes con CAE.

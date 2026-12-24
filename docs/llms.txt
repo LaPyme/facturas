@@ -44,6 +44,7 @@ La skill también se puede leer en https://facturas-sdk.dev/skill.md.
 - [Comprobante impreso](https://facturas-sdk.dev/guides/printed-voucher.md): `buildVoucherDocument()` arma todo lo que el PDF de un comprobante autorizado tiene que mostrar, y `@facturas/pdf` lo dibuja en A4 con la ubicación de la RG 1415.
 - [Factura E de exportación](https://facturas-sdk.dev/guides/export.md): facturas y notas E de bienes y servicios por WSFEX con el mismo `issue()`.
 - [Evitar comprobantes duplicados](https://facturas-sdk.dev/guides/avoid-duplicates.md): stores de Postgres, Redis, archivos y memoria, y `recover()`.
+- [Contingencia con CAEA](https://facturas-sdk.dev/guides/contingency.md): pedir el CAEA por anticipado, emitir sin conexión con ARCA e informar los comprobantes después.
 - [Consultar contribuyentes](https://facturas-sdk.dev/guides/taxpayers.md): condición de IVA, domicilio fiscal y actividades de un CUIT en el Padrón de ARCA.
 - [Probar tu integración](https://facturas-sdk.dev/guides/testing.md): una ARCA en memoria, `createFakeArca()`, para probar los cuatro resultados sin certificado ni conexión.
 - [Pasar a producción](https://facturas-sdk.dev/guides/production.md): la lista de lo que tiene que estar listo antes del primer comprobante real.

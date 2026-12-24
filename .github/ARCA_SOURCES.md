@@ -189,3 +189,36 @@ caller's lines, so the ajuste IVA code rule does not apply.
 
 `ARCA_WSMTXCA_GENERIC_CODES` mirrors section B. Section C lists
 sector-specific codes, which the SDK does not ship.
+
+## CAEA for contingencies (2026-12-24)
+
+These rules come from a later manual than the v4.7 baseline above, which stays
+the source for every other WSFE rule:
+
+- [Linked official manual](https://www.arca.gob.ar/ws/documentacion/manuales/manual-desarrollador-ARCA-COMPG.pdf),
+  version 4.8, cover revision date 2026-12-01. Retrieved: 2026-12-24.
+- SHA-256: `ee4e87c1326f846a7e1fa41ac53e9072f21eb895a3db7c016d67cce4ef3640ba`.
+- The version history on page 15 records RG 5782: from v4.6 every CAEA sales
+  point is a contingency one and `CbteFchHsGen` is mandatory.
+
+| Rule | Physical PDF pages | Contract |
+| --- | --- | --- |
+| 15006 | 94 | A CAEA can be requested from five days before its fortnight to its last day. |
+| 15008 | 94 | One CAEA per CUIT and fortnight. `requestCaea()` then consults it and returns it. |
+| 15014, 15015, 15017, 15018 | 95 | Observations that come with a granted CAEA. The SDK returns them. |
+| 602 / 10102 | - | Seen in homologación as "none granted" and "not reported as unused". Both become `null`. |
+| 1200-1209 | 125 | Rules for reporting a CAEA as unused. 1209 means it was already reported. |
+| 702 | 142 | The voucher date falls within the validity of the CAEA. |
+| 703 / 704 | 142 | Next number in sequence, dated no earlier than the last reported voucher. 703 also answers a voucher already reported, identical or not, so the caller has to consult it. |
+| 1414 | 143 | A voucher is reported from the day after its CAEA enters into force. |
+| 1432 | 146 | CAEA does not accept `Compradores`. |
+| 1440 / 1441 | 146 | `CbteFchHsGen` is mandatory for contingency sales points, as `yyyymmddhhmiss`. |
+| 1424 | 157 | A voucher reported after its CAEA was declared unused is an observation. |
+| 1445 | 157-158 | `CbteFch` within 5 days of `CbteFchHsGen` for goods and 10 for services is an observation. |
+
+Checked in homologación on 2026-12-24 with a contingency sales point: a
+reported voucher, 703 in `Errors` for a repeated one, 780 in `Observaciones`
+for an unknown CAEA, 1200, 1202 and 1209, and a consultation that returns the
+CAEA in `CodAutorizacion` with `EmisionTipo` CAEA. ARCA repeats the CAEA in
+rejected details too, so the SDK never reads it as proof. An accepted report of
+an unused CAEA was not seen: that answer follows the manual (pages 123-125).

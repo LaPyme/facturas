@@ -41,6 +41,16 @@ cacheado y pedir un Token Authorization nuevo para ese servicio.
   el punto está activo. El código 602 de `FEParamGetPtosVenta` es una lista
   vacía, que es como ARCA informa un contribuyente sin puntos de venta para web
   services.
+- `requestCaea({ period, fortnight })` pide el CAEA de una quincena, o devuelve
+  el que ARCA ya había otorgado. `period` es `YYYY-MM` y `fortnight` es `1` o
+  `2`. `lookupCaea()` lo consulta y devuelve `null` si no hay.
+- `reportCaeaVoucher({ data, voucherNumber, caea, generatedAt })` informa un
+  comprobante emitido con CAEA. Manda un solo `FECAEARegInformativo` y devuelve
+  evidencia `reported`, `rejected` o `indeterminate`.
+- `reportCaeaUnused({ caea, salesPoint })` informa que un punto de venta no usó
+  el CAEA. `lookupCaeaUnused()` consulta ese informe y devuelve `null` si no
+  está. El flujo completo está en
+  [Contingencia con CAEA](/guides/contingency).
 - Los catálogos en vivo, como `getVoucherTypes()`, `getDocumentTypes()`,
   `getCurrencyTypes()` y `getVatRates()`, para datos de referencia sin valores
   fijos en el código.
