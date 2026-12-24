@@ -156,16 +156,16 @@ export function wsmtxcaRequest(data: FiscalHeader, number?: number) {
       importeTotal: data.totalAmount,
       codigoMoneda: data.currencyId,
       cotizacionMoneda: data.exchangeRate,
-      codigoConcepto: data.concept,
-      fechaServicioDesde: iso(data.serviceStartDate),
-      fechaServicioHasta: iso(data.serviceEndDate),
-      fechaVencimientoPago: iso(data.paymentDueDate),
       ...(data.sameCurrencyForeignCancellation === undefined
         ? {}
         : {
             cancelaEnMismaMonedaExtranjera:
               data.sameCurrencyForeignCancellation,
           }),
+      codigoConcepto: data.concept,
+      fechaServicioDesde: iso(data.serviceStartDate),
+      fechaServicioHasta: iso(data.serviceEndDate),
+      fechaVencimientoPago: iso(data.paymentDueDate),
       arrayComprobantesAsociados: data.associatedVouchers?.length
         ? {
             comprobanteAsociado: data.associatedVouchers.map((v) => ({
@@ -181,15 +181,6 @@ export function wsmtxcaRequest(data: FiscalHeader, number?: number) {
         ? {
             fechaDesde: iso(data.associatedPeriod.startDate),
             fechaHasta: iso(data.associatedPeriod.endDate),
-          }
-        : undefined,
-      arrayCompradores: data.buyers?.length
-        ? {
-            comprador: data.buyers.map((b) => ({
-              codigoTipoDocumento: b.documentType,
-              numeroDocumento: b.documentNumber,
-              porcentaje: b.percentage,
-            })),
           }
         : undefined,
       ...(tributes
@@ -214,6 +205,15 @@ export function wsmtxcaRequest(data: FiscalHeader, number?: number) {
           }
         : undefined,
       arrayDatosAdicionales: wsmtxcaAdditionalData(data.optionalFields),
+      arrayCompradores: data.buyers?.length
+        ? {
+            comprador: data.buyers.map((b) => ({
+              codigoTipoDocumento: b.documentType,
+              numeroDocumento: b.documentNumber,
+              porcentaje: b.percentage,
+            })),
+          }
+        : undefined,
       arrayActividades: data.activities?.length
         ? { actividad: data.activities.map((a) => ({ codigo: a.id })) }
         : undefined,

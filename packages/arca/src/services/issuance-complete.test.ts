@@ -601,6 +601,66 @@ function legacyWsmtxcaRecord(amount = 12_100) {
   } as const;
 }
 describe("WSMTXCA high-level API through the real transport adapter", () => {
+  it("serializes every field in ComprobanteType sequence order", () => {
+    const { comprobanteCAERequest } = wsmtxcaRequest(
+      {
+        ...legacyWsmtxcaRecord().sent,
+        concept: 3,
+        serviceStartDate: "20260801",
+        serviceEndDate: "20260831",
+        paymentDueDate: "20260910",
+        totalAmount: 124,
+        taxAmount: 3,
+        currencyId: "DOL",
+        exchangeRate: 1450,
+        sameCurrencyForeignCancellation: "N",
+        associatedVouchers: [{ type: 1, salesPoint: 1, number: 8 }],
+        associatedPeriod: { startDate: "20260801", endDate: "20260831" },
+        taxes: [{ id: 7, baseAmount: 100, rate: 3, amount: 3 }],
+        optionalFields: [{ id: "27", value: "SCA" }],
+        buyers: [
+          {
+            documentType: 80,
+            documentNumber: 20_123_456_786,
+            percentage: 100,
+          },
+        ],
+        activities: [{ id: 123 }],
+      },
+      9
+    );
+    expect(Object.keys(comprobanteCAERequest)).toEqual([
+      "codigoTipoComprobante",
+      "numeroPuntoVenta",
+      "numeroComprobante",
+      "fechaEmision",
+      "codigoTipoDocumento",
+      "numeroDocumento",
+      "condicionIVAReceptor",
+      "importeGravado",
+      "importeNoGravado",
+      "importeExento",
+      "importeSubtotal",
+      "importeOtrosTributos",
+      "importeTotal",
+      "codigoMoneda",
+      "cotizacionMoneda",
+      "cancelaEnMismaMonedaExtranjera",
+      "codigoConcepto",
+      "fechaServicioDesde",
+      "fechaServicioHasta",
+      "fechaVencimientoPago",
+      "arrayComprobantesAsociados",
+      "periodoComprobantesAsociados",
+      "arrayOtrosTributos",
+      "arrayItems",
+      "arraySubtotalesIVA",
+      "arrayDatosAdicionales",
+      "arrayCompradores",
+      "arrayActividades",
+    ]);
+  });
+
   it("keeps newly derived request lines on the exact SDK invariant", () => {
     expect(() =>
       wsmtxcaRequest({
