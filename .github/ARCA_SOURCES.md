@@ -215,6 +215,7 @@ the source for every other WSFE rule:
 | 1440 / 1441 | 146 | `CbteFchHsGen` is mandatory for contingency sales points, as `yyyymmddhhmiss`. |
 | 1424 | 157 | A voucher reported after its CAEA was declared unused is an observation. |
 | 1445 | 157-158 | `CbteFch` within 5 days of `CbteFchHsGen` for goods and 10 for services is an observation. |
+| 814, 815, 827, 828, 829 | 158-160 | Observations on a reported voucher that ask for a credit note or to void the operation. The guide tells the caller to review them. |
 
 Checked in homologación on 2026-12-24 with a contingency sales point: a
 reported voucher, 703 in `Errors` for a repeated one, 780 in `Observaciones`
@@ -222,3 +223,8 @@ for an unknown CAEA, 1200, 1202 and 1209, and a consultation that returns the
 CAEA in `CodAutorizacion` with `EmisionTipo` CAEA. ARCA repeats the CAEA in
 rejected details too, so the SDK never reads it as proof. An accepted report of
 an unused CAEA was not seen: that answer follows the manual (pages 123-125).
+
+Checked again on 2026-12-26 and 2026-12-27 from an application built on this
+branch: 30 vouchers of classes A and B, each equal to its consultation. Two
+dated the 26th and generated on the 27th were accepted. On the 27th at 00:06,
+the first day to request the CAEA of January, ARCA still answered 15006.

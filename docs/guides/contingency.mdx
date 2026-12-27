@@ -19,7 +19,9 @@ vuelve a intentar.
   No sirve el que usás con `issue()`. `getSalesPoints()` lo muestra en
   `emissionType`.
 - **El CAEA pedido de antemano.** Durante el corte ya no lo podés pedir. ARCA lo
-  otorga desde cinco días antes de cada quincena hasta su último día.
+  otorga desde cinco días antes de cada quincena hasta su último día. Fuera de
+  ese plazo contesta 15006. El primer día también puede contestarlo: volvé a
+  pedirlo más tarde.
 
 ```ts
 const caea = await arca.wsfe.requestCaea({ period: "2026-12", fortnight: 2 });
@@ -75,7 +77,7 @@ for (const pendiente of await pendientesEnOrden()) {
     await revisar(pendiente, resultado);
     break;
   }
-  await marcarInformado(pendiente);
+  await marcarInformado(pendiente, resultado.observations);
 }
 ```
 
@@ -92,9 +94,14 @@ uno puede corregir un comprobante que el otro ya informó.
 
 | Resultado | Qué pasó | Qué hacer |
 | --- | --- | --- |
-| `reported` | ARCA lo registró | Marcalo como informado |
+| `reported` | ARCA lo registró | Marcalo como informado y revisá `observations` |
 | `rejected` | No lo registró en este intento | Leé `errors` y `observations`. El código 703 se resuelve con una consulta. Para los demás, corregí el dato e informá de nuevo con el mismo número |
 | `indeterminate` | No se sabe si llegó | Consultá antes de volver a enviar |
+
+ARCA puede registrar un comprobante y observarlo igual. Con 814, 815, 827, 828 y
+829, el manual pide emitir una nota de crédito o anular la operación. El 827, por
+ejemplo, es un receptor con CUIT inactiva o inválida. Guardá las observaciones y
+revisalas con tu contador.
 
 Si corregís un dato, el comprobante que ya entregaste queda distinto del que
 informás. Revisá con tu contador cómo resolverlo.
