@@ -1859,6 +1859,57 @@ describe("WSFE consultation details for identity matching", () => {
     });
   });
   it.each([
+    [[{ Code: 1516, Msg: "Receptor monotributista" }]],
+    [
+      [
+        { Code: 1516, Msg: "Receptor monotributista" },
+        { Code: 1431, Msg: "Emisor sin alta en el impuesto" },
+      ],
+    ],
+  ])(
+    "returns the observations of the consulted voucher: %j",
+    async (issues) => {
+      const options = createBaseOptions();
+      options.soap.execute.mockResolvedValueOnce(
+        createWsfeOperationResult("FECompConsultar", {
+          ResultGet: {
+            ...resultGet,
+            // The parser gives a single node as an object, not a list.
+            Observaciones: { Obs: issues.length === 1 ? issues[0] : issues },
+          },
+        })
+      );
+      const found = await createWsfeService(options).lookupVoucher({
+        number: 77,
+        salesPoint: 1,
+        voucherType: 1,
+      });
+      expect(found.observations).toEqual(
+        issues.map(({ Code, Msg }) => ({
+          service: "wsfe",
+          operation: "FECompConsultar",
+          source: "observation",
+          category: "observation",
+          code: String(Code),
+          message: Msg,
+          resultLevel: "detail",
+        }))
+      );
+    }
+  );
+  it("returns no observations when the consulted voucher has none", async () => {
+    const options = createBaseOptions();
+    options.soap.execute.mockResolvedValueOnce(
+      createWsfeOperationResult("FECompConsultar", { ResultGet: resultGet })
+    );
+    const found = await createWsfeService(options).lookupVoucher({
+      number: 77,
+      salesPoint: 1,
+      voucherType: 6,
+    });
+    expect(found.observations).toEqual([]);
+  });
+  it.each([
     undefined,
     {},
     { AlicIva: [{ Id: 5, BaseImp: 100 }] },

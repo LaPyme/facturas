@@ -32,9 +32,9 @@ cacheado y pedir un Token Authorization nuevo para ese servicio.
   Para el último número autorizado en WSFE o WSMTXCA, usá
   [`lastAuthorized()`](/reference/client#lastauthorized).
 - `lookupVoucher({ number, salesPoint, voucherType })` devuelve la consulta
-  con la respuesta cruda, con `not_found` para el código 602 de
-  `FECompConsultar`. Para el comprobante normalizado, usá
-  [`lookup()`](/reference/client#lookup).
+  con la respuesta cruda y las `observations` con las que ARCA registró el
+  comprobante, con `not_found` para el código 602 de `FECompConsultar`. Para el
+  comprobante normalizado, usá [`lookup()`](/reference/client#lookup).
 - `getSalesPoints()` devuelve los puntos de venta como
   `{ number, emissionType?, blocked, deletedAt? }`, la misma forma que en
   WSMTXCA: `blocked` es booleano y `deletedAt` es `YYYY-MM-DD`, ausente mientras

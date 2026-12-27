@@ -657,7 +657,7 @@ export function createWsfeService(
       service: "wsfe",
       operation,
       voucher: mapWsfeVoucherInfo(raw),
-      observations: [],
+      observations: extractWsfeObservations(raw, "observation", operation),
       raw: result,
     };
   }
@@ -1684,7 +1684,8 @@ function classifyWsfeAuthorization(
   const errors = extractWsfeGlobalIssues(result, operation, "header");
   const observations = extractWsfeObservations(
     detail,
-    detailResult === "R" ? "business" : "observation"
+    detailResult === "R" ? "business" : "observation",
+    operation
   );
   const hasInfrastructureError = errors.some(
     (issue) => issue.category === "infrastructure"
@@ -1952,12 +1953,13 @@ function extractWsfeGlobalIssues(
 
 function extractWsfeObservations(
   detail: Record<string, unknown>,
-  category: ArcaFiscalIssue["category"]
+  category: ArcaFiscalIssue["category"],
+  operation: string
 ): ArcaFiscalIssue[] {
   const observationsContainer = toWsfeRecord(detail.Observaciones);
   return normalizeWsfeIssueEntries(observationsContainer?.Obs).map((entry) => ({
     service: "wsfe",
-    operation: "FECAESolicitar",
+    operation,
     source: "observation",
     category,
     ...(entry.code === undefined ? {} : { code: entry.code }),
