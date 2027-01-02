@@ -1,5 +1,12 @@
 # @facturas/pdf
 
+## 0.31.1
+
+### Patch Changes
+
+- Updated dependencies [da5276a]
+  - facturas@0.31.1
+
 ## 0.31.0
 
 ### Patch Changes
