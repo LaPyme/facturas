@@ -1,7 +1,7 @@
 {
   "name": "facturas-workspace",
   "private": true,
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "build": "pnpm exec turbo build",
     "changeset": "changeset",

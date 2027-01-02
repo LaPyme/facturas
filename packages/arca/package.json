@@ -98,7 +98,7 @@
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
-    "node-forge": "^1.4.5"
+    "node-forge": "^1.7.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.13",
