@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import forge from "node-forge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createArcaLogger } from "../internal/logger";
@@ -5,6 +9,8 @@ import type {
   ArcaWsaaSessionKey,
   ArcaWsaaSessionStore,
 } from "../internal/types";
+
+const SIGNED_CMS = /<in0>([^<]+)<\/in0>/;
 
 const mockPostXml = vi.hoisted(() => vi.fn());
 
@@ -139,6 +145,60 @@ describe("createWsaaAuthModule", () => {
     );
     expect(mockPostXml.mock.calls[0]?.[0]?.body).toContain("<loginCms ");
     expect(mockPostXml.mock.calls[0]?.[0]?.body).toContain("<in0>");
+  });
+
+  it("signs a login ticket request that OpenSSL verifies", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "facturas-wsaa-"));
+    const openssl = (...args: string[]) =>
+      execFileSync("openssl", args, {
+        cwd: directory,
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+
+    try {
+      // OpenSSL also creates the credentials, so node-forge is only under test
+      // where the SDK uses it.
+      openssl(
+        ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256"],
+        ...["-days", "1", "-keyout", "key.pem", "-out", "cert.pem"],
+        ...["-subj", "/C=AR/O=Test/CN=arca-test/serialNumber=CUIT 20123456789"]
+      );
+      mockPostXml.mockResolvedValueOnce(
+        createHttpResponse(
+          createWsaaSoapResponse(createLoginTicketResponseXml())
+        )
+      );
+
+      const { createWsaaAuthModule } = await loadWsaaModule();
+      await createWsaaAuthModule({
+        config: {
+          taxId: "20123456789",
+          certificatePem: readFileSync(join(directory, "cert.pem"), "utf8"),
+          privateKeyPem: readFileSync(join(directory, "key.pem"), "utf8"),
+          environment: "test",
+        },
+      }).login("wsfe");
+
+      const requestBody = String(mockPostXml.mock.calls[0]?.[0]?.body);
+      const signedCms = SIGNED_CMS.exec(requestBody)?.[1] ?? "";
+      writeFileSync(
+        join(directory, "login.cms"),
+        Buffer.from(signedCms, "base64")
+      );
+
+      // Exits with an error unless the signature matches the content and the
+      // signer is the certificate from the config.
+      const loginTicketRequest = openssl(
+        ...["cms", "-verify", "-inform", "DER", "-in", "login.cms"],
+        ...["-CAfile", "cert.pem", "-purpose", "any"]
+      );
+
+      expect(loginTicketRequest).toContain("<loginTicketRequest version=");
+      expect(loginTicketRequest).toContain("<service>wsfe</service>");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("deduplicates in-flight requests and reuses cached credentials", async () => {
