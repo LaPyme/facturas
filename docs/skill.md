@@ -297,7 +297,8 @@ La lista completa está en [Pasar a producción](https://facturas-sdk.dev/guides
 
 - Armar SOAP o XML a mano, o sumar otra librería de ARCA en paralelo.
 - Usar `client.wsfe` para emitir. Es el módulo de transporte. La emisión va por
-  `issue()`, `issueCreditNote()` e `issueDebitNote()`.
+  `issue()`, `issueCreditNote()` e `issueDebitNote()`. La excepción es CAEA,
+  para vender cuando ARCA no responde: seguí la guía de contingencia.
 - Calcular el IVA, la clase o el tipo de comprobante a mano.
 - Importes en pesos con decimales en lugar de centavos.
 - Reintentar una emisión sin `store` ni `idempotencyKey`.
@@ -314,6 +315,7 @@ Cada página está también en `node_modules/facturas/docs/`, con la misma ruta.
 - [Emitir facturas](https://facturas-sdk.dev/guides/invoices.md)
 - [Notas de crédito y débito](https://facturas-sdk.dev/guides/credit-notes.md)
 - [Evitar duplicados](https://facturas-sdk.dev/guides/avoid-duplicates.md)
+- [Contingencia con CAEA](https://facturas-sdk.dev/guides/contingency.md)
 - [Consultar contribuyentes en el Padrón](https://facturas-sdk.dev/guides/taxpayers.md)
 - [Probar tu integración](https://facturas-sdk.dev/guides/testing.md)
 - [Pasar a producción](https://facturas-sdk.dev/guides/production.md)

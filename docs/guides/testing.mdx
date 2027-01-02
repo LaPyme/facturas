@@ -115,6 +115,9 @@ Los CAE falsos empiezan con `9999` y el entorno es siempre `test`.
 ## Qué no cubre
 
 Cubre `issue()`, las notas de crédito y débito, sus vistas previas, `recover()`,
-`lookup()` y `lastAuthorized()`, por WSFE y por WSFEX. WSMTXCA, el Padrón y los
-catálogos, como `wsfex.getUnits()` o `wsfex.getSalesPoints()`, lanzan
+`lookup()` y `lastAuthorized()`, por WSFE y por WSFEX. También cubre los métodos
+de `client.wsfe` para [CAEA](/guides/contingency): `reportCaeaVoucher()` cuenta
+como una autorización para `rejectNext()`, `loseNextResponse()` y los demás. No
+controla que la fecha del comprobante caiga dentro de la vigencia del CAEA.
+WSMTXCA, el Padrón y los catálogos, como `wsfex.getUnits()` o `wsfex.getSalesPoints()`, lanzan
 `ArcaConfigurationError` con un mensaje que lo aclara.

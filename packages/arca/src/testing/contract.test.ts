@@ -4,15 +4,17 @@ import { describe, expect, it } from "vitest";
 import { type ArcaClient, createArcaClient } from "../client";
 import type { ExportIssueInput } from "../services/issuance-wsfex";
 import type { IssueInput } from "../services/wsfe-derive";
+import { matchWsfeVoucherIdentity } from "../services/wsfe-identity";
 import { createFileStore } from "../store/file";
 import { createFakeArca } from "../testing";
 
 /**
- * One domestic and one export scenario for two ARCAs. By default they run
- * against `createFakeArca()`. `pnpm --filter facturas test:contract` also runs
- * them against homologación, where each issues one voucher, and compares which
- * fields come back and how they are written. It reads the `ARCA_*` variables,
- * plus `ARCA_CONTRACT_SALES_POINT` and `ARCA_CONTRACT_ISSUER`.
+ * One domestic, one export and one CAEA scenario for two ARCAs. By default they
+ * run against `createFakeArca()`. `pnpm --filter facturas test:contract` also
+ * runs them against homologación, where each issues one voucher, and compares
+ * which fields come back and how they are written. It reads the `ARCA_*`
+ * variables, plus `ARCA_CONTRACT_SALES_POINT` and `ARCA_CONTRACT_ISSUER`. The
+ * CAEA one needs a contingency sales point in `ARCA_CONTRACT_CAEA_SALES_POINT`.
  */
 const againstArca = process.env.ARCA_CONTRACT === "1";
 const monotributo: IssueInput = {
@@ -139,6 +141,58 @@ async function exportScenario(
     brokenRule: shape(broken.raw),
     found: shape(found.raw),
     missing: shape(missing.raw),
+  };
+}
+
+async function caeaScenario(client: ArcaClient, input: IssueInput) {
+  const { voucherType, request: data } = client.preview(input);
+  const { salesPoint } = input;
+  const sequence = { salesPoint, voucherType };
+  const day = String(data.voucherDate);
+  const target = {
+    period: `${day.slice(0, 4)}-${day.slice(4, 6)}`,
+    fortnight: Number(day.slice(6)) <= 15 ? 1 : 2,
+  } as const;
+  const { caea } = await client.wsfe.requestCaea(target);
+  const granted = await client.wsfe.lookupCaea(target);
+  expect(granted?.caea).toBe(caea);
+  const last = await client.lastAuthorized(sequence);
+  const voucher = { data, caea, generatedAt: new Date() };
+  const report = (voucherNumber: number, changes: { caea?: string } = {}) =>
+    client.wsfe.reportCaeaVoucher({ ...voucher, ...changes, voucherNumber });
+  const reported = await report(last + 1);
+  expect(reported).toMatchObject({ kind: "reported", caea });
+  const repeated = await report(last + 1);
+  expect(repeated).toMatchObject({
+    kind: "rejected",
+    errors: [{ code: "703" }],
+  });
+  const unknown = await report(last + 2, { caea: "11111111111111" });
+  expect(unknown).toMatchObject({
+    kind: "rejected",
+    observations: [{ code: "780" }],
+  });
+  const found = await client.wsfe.lookupVoucher({
+    ...sequence,
+    number: last + 1,
+  });
+  if (found.kind !== "found") {
+    throw new Error("Expected the reported voucher.");
+  }
+  expect(found.voucher.cae).toBe(caea);
+  expect(matchWsfeVoucherIdentity(data, last + 1, found.voucher)).toEqual({
+    matches: true,
+  });
+  await expect(
+    client.wsfe.reportCaeaUnused({ caea, salesPoint })
+  ).rejects.toMatchObject({ serviceCode: "1202" });
+  expect(await client.wsfe.lookupCaeaUnused({ caea, salesPoint })).toBeNull();
+  return {
+    granted: shape(granted?.raw),
+    reported: shape(reported.raw),
+    repeated: shape(repeated.raw),
+    unknownCaea: shape(unknown.raw),
+    found: shape(found.raw),
   };
 }
 
@@ -372,7 +426,113 @@ it("keeps the shape of the fake's export answers", async () => {
   `);
 });
 
+const fakeCaeaScenario = (input: IssueInput) =>
+  caeaScenario(createFakeArca().createClient(), input);
+
+// The shapes homologación returned on 2026-12-24.
+it("keeps the shape of the fake's CAEA answers", async () => {
+  expect(await fakeCaeaScenario(responsableInscripto)).toMatchInlineSnapshot(`
+    {
+      "found": {
+        "ResultGet.CbteDesde": "number",
+        "ResultGet.CbteFch": "8 digits",
+        "ResultGet.CbteHasta": "number",
+        "ResultGet.CbteTipo": "number",
+        "ResultGet.CodAutorizacion": "14 digits",
+        "ResultGet.Concepto": "number",
+        "ResultGet.CondicionIVAReceptorId": "number",
+        "ResultGet.DocNro": "number",
+        "ResultGet.DocTipo": "number",
+        "ResultGet.EmisionTipo": "text",
+        "ResultGet.FchProceso": "14 digits",
+        "ResultGet.FchServDesde": "empty",
+        "ResultGet.FchServHasta": "empty",
+        "ResultGet.FchVto": "8 digits",
+        "ResultGet.FchVtoPago": "empty",
+        "ResultGet.ImpIVA": "number",
+        "ResultGet.ImpNeto": "number",
+        "ResultGet.ImpOpEx": "number",
+        "ResultGet.ImpTotConc": "number",
+        "ResultGet.ImpTotal": "number",
+        "ResultGet.ImpTrib": "number",
+        "ResultGet.Iva.AlicIva.BaseImp": "number",
+        "ResultGet.Iva.AlicIva.Id": "number",
+        "ResultGet.Iva.AlicIva.Importe": "number",
+        "ResultGet.MonCotiz": "number",
+        "ResultGet.MonId": "text",
+        "ResultGet.PtoVta": "number",
+        "ResultGet.Resultado": "text",
+      },
+      "granted": {
+        "ResultGet.CAEA": "14 digits",
+        "ResultGet.FchProceso": "14 digits",
+        "ResultGet.FchTopeInf": "8 digits",
+        "ResultGet.FchVigDesde": "8 digits",
+        "ResultGet.FchVigHasta": "8 digits",
+        "ResultGet.Orden": "number",
+        "ResultGet.Periodo": "number",
+      },
+      "repeated": {
+        "Errors.Err.Code": "number",
+        "Errors.Err.Msg": "text",
+        "FeCabResp.CantReg": "number",
+        "FeCabResp.CbteTipo": "number",
+        "FeCabResp.Cuit": "number",
+        "FeCabResp.FchProceso": "14 digits",
+        "FeCabResp.PtoVta": "number",
+        "FeCabResp.Reproceso": "text",
+        "FeCabResp.Resultado": "text",
+        "FeDetResp.FECAEADetResponse.CAEA": "14 digits",
+        "FeDetResp.FECAEADetResponse.CbteDesde": "number",
+        "FeDetResp.FECAEADetResponse.CbteFch": "8 digits",
+        "FeDetResp.FECAEADetResponse.CbteHasta": "number",
+        "FeDetResp.FECAEADetResponse.Concepto": "number",
+        "FeDetResp.FECAEADetResponse.DocNro": "number",
+        "FeDetResp.FECAEADetResponse.DocTipo": "number",
+        "FeDetResp.FECAEADetResponse.Resultado": "text",
+      },
+      "reported": {
+        "FeCabResp.CantReg": "number",
+        "FeCabResp.CbteTipo": "number",
+        "FeCabResp.Cuit": "number",
+        "FeCabResp.FchProceso": "14 digits",
+        "FeCabResp.PtoVta": "number",
+        "FeCabResp.Reproceso": "text",
+        "FeCabResp.Resultado": "text",
+        "FeDetResp.FECAEADetResponse.CAEA": "14 digits",
+        "FeDetResp.FECAEADetResponse.CbteDesde": "number",
+        "FeDetResp.FECAEADetResponse.CbteFch": "8 digits",
+        "FeDetResp.FECAEADetResponse.CbteHasta": "number",
+        "FeDetResp.FECAEADetResponse.Concepto": "number",
+        "FeDetResp.FECAEADetResponse.DocNro": "number",
+        "FeDetResp.FECAEADetResponse.DocTipo": "number",
+        "FeDetResp.FECAEADetResponse.Resultado": "text",
+      },
+      "unknownCaea": {
+        "FeCabResp.CantReg": "number",
+        "FeCabResp.CbteTipo": "number",
+        "FeCabResp.Cuit": "number",
+        "FeCabResp.FchProceso": "14 digits",
+        "FeCabResp.PtoVta": "number",
+        "FeCabResp.Reproceso": "text",
+        "FeCabResp.Resultado": "text",
+        "FeDetResp.FECAEADetResponse.CAEA": "14 digits",
+        "FeDetResp.FECAEADetResponse.CbteDesde": "number",
+        "FeDetResp.FECAEADetResponse.CbteFch": "8 digits",
+        "FeDetResp.FECAEADetResponse.CbteHasta": "number",
+        "FeDetResp.FECAEADetResponse.Concepto": "number",
+        "FeDetResp.FECAEADetResponse.DocNro": "number",
+        "FeDetResp.FECAEADetResponse.DocTipo": "number",
+        "FeDetResp.FECAEADetResponse.Observaciones.Obs.Code": "number",
+        "FeDetResp.FECAEADetResponse.Observaciones.Obs.Msg": "text",
+        "FeDetResp.FECAEADetResponse.Resultado": "text",
+      },
+    }
+  `);
+});
+
 describe.runIf(againstArca)("homologación", () => {
+  const caeaSalesPoint = Number(process.env.ARCA_CONTRACT_CAEA_SALES_POINT);
   const salesPoint = Number(process.env.ARCA_CONTRACT_SALES_POINT ?? 1);
 
   function homologacion() {
@@ -402,4 +562,14 @@ describe.runIf(againstArca)("homologación", () => {
     const real = await exportScenario(homologacion(), input);
     expect(await fakeExportScenario(input)).toEqual(real);
   }, 120_000);
+
+  it.runIf(caeaSalesPoint)(
+    "answers a CAEA report like the fake, field by field",
+    async () => {
+      const input = { ...responsableInscripto, salesPoint: caeaSalesPoint };
+      const real = await caeaScenario(homologacion(), input);
+      expect(await fakeCaeaScenario(input)).toEqual(real);
+    },
+    120_000
+  );
 });

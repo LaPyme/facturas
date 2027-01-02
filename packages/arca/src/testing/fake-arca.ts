@@ -17,6 +17,7 @@ import { createLedger, type FakeArcaIssue } from "./ledger";
 import {
   createWsfeBackend,
   type FakeAuthorization,
+  type FakeCaeaReport,
   wsfeFailure,
 } from "./wsfe-backend";
 import {
@@ -42,8 +43,9 @@ export type LostRequest = {
 
 /**
  * An ARCA in memory. Every method that sets something up applies once, to the
- * next request of its kind, in the order it was set up. None of them chooses
- * what `issue()` returns: the SDK works that out, as it does with the real one.
+ * next request of its kind, in the order it was set up. Reporting a voucher
+ * issued with CAEA counts as an authorization. None of them chooses what
+ * `issue()` returns: the SDK works that out, as it does with the real one.
  */
 export type FakeArca = {
   /** A client of this ARCA. All of them see the same vouchers. */
@@ -78,7 +80,7 @@ export type FakeArca = {
 
 type PostOptions = Parameters<typeof postXmlWithMetadata>[0];
 type Answer = PostXmlResponse | Promise<PostXmlResponse>;
-/** One authorization on its way, whichever service it goes to. */
+/** One authorization, or one CAEA report, on its way to its service. */
 type Submission = {
   signal?: AbortSignal;
   timeout?: number;
@@ -95,11 +97,16 @@ type Consultation = {
 };
 
 const DEFAULT_TAX_ID = "20123456786";
+const REFUSED_TICKET: FakeArcaIssue = {
+  code: "600",
+  message: "ValidacionDeToken: No valido token",
+};
 
 /**
  * Creates an in-memory ARCA for tests. It covers `issue()`, credit and debit
  * notes, `recover()`, `lookup()` and `lastAuthorized()`, for domestic vouchers
- * through WSFE and exports through WSFEX. It opens no connection and reads no
+ * through WSFE and exports through WSFEX, plus the CAEA methods of
+ * `client.wsfe`. It opens no connection and reads no
  * credentials. It checks numbering and nothing else, so a voucher it
  * authorizes may still be one ARCA rejects.
  */
@@ -181,14 +188,32 @@ export function createFakeArca(): FakeArca {
           ...call,
           authorize: () => wsfe.authorize(request),
           reject: (issue) => wsfe.reject(request, issue),
-          refuseTicket: () =>
-            wsfeFailure(operation, {
-              code: "600",
-              message: "ValidacionDeToken: No valido token",
-            }),
+          refuseTicket: () => wsfeFailure(operation, REFUSED_TICKET),
           takeNumber: () => wsfe.writeForeign(request),
         });
       }
+      case "FECAEASolicitar":
+        return wsfe.grantCaea({ taxId, ...body });
+      case "FECAEAConsultar":
+        return wsfe.lookupCaea({ taxId, ...body });
+      case "FECAEARegInformativo": {
+        const request = {
+          taxId,
+          header: body.FeCAEARegInfReq.FeCabReq,
+          detail: body.FeCAEARegInfReq.FeDetReq.FECAEADetRequest,
+        };
+        return authorize({
+          ...call,
+          authorize: () => wsfe.reportCaea(request),
+          reject: (issue) => wsfe.rejectCaea(request, issue),
+          refuseTicket: () => wsfeFailure(operation, REFUSED_TICKET),
+          takeNumber: () => wsfe.writeForeignCaea(request),
+        });
+      }
+      case "FECAEASinMovimientoInformar":
+        return wsfe.reportCaeaUnused({ taxId, ...body });
+      case "FECAEASinMovimientoConsultar":
+        return wsfe.lookupCaeaUnused({ taxId, ...body });
       default:
         throw notCovered(`WSFE ${operation}`);
     }
@@ -327,6 +352,13 @@ type WsfeRequest = {
     FeCabReq: FakeAuthorization["header"];
     FeDetReq: { FECAEDetRequest: FakeAuthorization["detail"] };
   };
+  Periodo: string;
+  Orden: string;
+  CAEA: string;
+  FeCAEARegInfReq: {
+    FeCabReq: FakeCaeaReport["header"];
+    FeDetReq: { FECAEADetRequest: FakeCaeaReport["detail"] };
+  };
 };
 
 /** The fields the fake reads from a WSFEX request. */
@@ -384,7 +416,7 @@ function uncovered<T extends object>(name: string, service: T): T {
 
 function notCovered(what: string): ArcaConfigurationError {
   return new ArcaConfigurationError(
-    `createFakeArca() does not cover ${what}. It covers issuing and looking up vouchers through WSFE and WSFEX.`
+    `createFakeArca() does not cover ${what}. It covers issuing and looking up vouchers through WSFE and WSFEX, and CAEA.`
   );
 }
 

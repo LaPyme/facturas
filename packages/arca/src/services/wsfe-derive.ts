@@ -12,7 +12,7 @@ import {
   type VoucherClass,
 } from "../constants";
 import { ArcaError, ArcaInputError, type VoucherDateWindow } from "../errors";
-import { toIsoDate } from "../internal/dates";
+import { toBuenosAiresTimestamp, toIsoDate } from "../internal/dates";
 import {
   normalizeArcaAmountToMinorUnits,
   serializeArcaExchangeRate,
@@ -472,15 +472,7 @@ function deriveService(service: IssueCommon["service"], date: WsfeDateInput) {
 }
 
 export function buenosAiresDate(now: Date): WsfeDateInput {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  return ["year", "month", "day"]
-    .map((part) => parts.find((entry) => entry.type === part)?.value)
-    .join("") as WsfeDateInput;
+  return toBuenosAiresTimestamp(now).slice(0, 8) as WsfeDateInput;
 }
 
 const FCE_TYPES: readonly (readonly number[])[] = Object.values(FAMILIES.fce);

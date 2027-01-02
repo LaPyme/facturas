@@ -69,7 +69,9 @@ ARCA_CONTRACT_SALES_POINT=1 pnpm --filter facturas test:contract
 ```
 
 Con un certificado de responsable inscripto, sumá
-`ARCA_CONTRACT_ISSUER=responsable_inscripto`.
+`ARCA_CONTRACT_ISSUER=responsable_inscripto`. Con un punto de venta CAEA de
+contingencia, `ARCA_CONTRACT_CAEA_SALES_POINT` informa además una factura B de
+ARS 1. Necesita un responsable inscripto.
 
 ## Pull requests
 
@@ -99,7 +101,7 @@ guías, referencia y ejemplos.
   prosa.
 - Presentá `issue()` como la forma normal de emitir. `client.wsfe`,
   `client.wsmtxca` y `client.padron` son para lecturas, catálogos y consultas
-  que `issue()` no cubre.
+  que `issue()` no cubre. La excepción es CAEA, que se usa desde `client.wsfe`.
 - Cada ejemplo ejecutable lee las credenciales de ARCA desde variables de
   entorno.
 

@@ -12,3 +12,20 @@ export function toIsoDate(value: unknown): string | undefined {
   }
   return undefined;
 }
+
+/** The instant as Argentina's wall clock wrote it: `YYYYMMDDHHMMSS`. */
+export function toBuenosAiresTimestamp(instant: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(instant);
+  return ["year", "month", "day", "hour", "minute", "second"]
+    .map((type) => parts.find((part) => part.type === type)?.value)
+    .join("");
+}
