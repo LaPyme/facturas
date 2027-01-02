@@ -621,9 +621,9 @@ export function createWsfeService(
       { representedTaxId, forceRefresh, abortSignal },
       {
         FeCompConsReq: {
+          CbteTipo: voucherType,
           CbteNro: number,
           PtoVta: salesPoint,
-          CbteTipo: voucherType,
         },
       }
     );
@@ -799,22 +799,7 @@ function mapWsfeVoucherInput(
     ImpOpEx: input.exemptAmount,
     ImpTrib: input.taxAmount,
     ImpIVA: input.vatAmount,
-    MonId: input.currencyId,
-    CondicionIVAReceptorId: input.receiverVatConditionId,
-    PtoVta: input.salesPoint,
-    CbteTipo: input.voucherType,
   };
-
-  if (input.exchangeRate !== undefined) {
-    data.MonCotiz = input.exchangeRate;
-  }
-
-  if (
-    input.currencyId !== "PES" &&
-    input.sameCurrencyForeignCancellation !== undefined
-  ) {
-    data.CanMisMonExt = input.sameCurrencyForeignCancellation;
-  }
 
   if (input.serviceStartDate !== undefined) {
     data.FchServDesde = input.serviceStartDate;
@@ -826,6 +811,20 @@ function mapWsfeVoucherInput(
     data.FchVtoPago = input.paymentDueDate;
   }
 
+  data.MonId = input.currencyId;
+  if (input.exchangeRate !== undefined) {
+    data.MonCotiz = input.exchangeRate;
+  }
+
+  if (
+    input.currencyId !== "PES" &&
+    input.sameCurrencyForeignCancellation !== undefined
+  ) {
+    data.CanMisMonExt = input.sameCurrencyForeignCancellation;
+  }
+
+  data.CondicionIVAReceptorId = input.receiverVatConditionId;
+
   if (input.associatedVouchers) {
     data.CbtesAsoc = {
       CbteAsoc: input.associatedVouchers.map((v) => ({
@@ -835,13 +834,6 @@ function mapWsfeVoucherInput(
         ...(v.taxId === undefined ? {} : { Cuit: v.taxId }),
         ...(v.voucherDate === undefined ? {} : { CbteFch: v.voucherDate }),
       })),
-    };
-  }
-
-  if (input.associatedPeriod) {
-    data.PeriodoAsoc = {
-      FchDesde: input.associatedPeriod.startDate,
-      FchHasta: input.associatedPeriod.endDate,
     };
   }
 
@@ -883,6 +875,13 @@ function mapWsfeVoucherInput(
         DocNro: b.documentNumber,
         Porcentaje: b.percentage,
       })),
+    };
+  }
+
+  if (input.associatedPeriod) {
+    data.PeriodoAsoc = {
+      FchDesde: input.associatedPeriod.startDate,
+      FchHasta: input.associatedPeriod.endDate,
     };
   }
 

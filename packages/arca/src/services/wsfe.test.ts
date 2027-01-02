@@ -866,6 +866,98 @@ describe("createWsfeService", () => {
     expect(request).not.toHaveProperty("MonCotiz");
   });
 
+  it("serializes every field in FECAEDetRequest sequence order", async () => {
+    const options = createBaseOptions();
+    options.soap.execute.mockResolvedValueOnce(
+      createWsfeOperationResult("FECAESolicitar", {})
+    );
+
+    await createWsfeService(options).issue({
+      voucherNumber: 42,
+      data: createBaseVoucherInput({
+        voucherType: 8,
+        concept: 3,
+        serviceStartDate: "20260401",
+        serviceEndDate: "20260430",
+        paymentDueDate: "20260510",
+        totalAmount: 124,
+        taxAmount: 3,
+        currencyId: "DOL",
+        exchangeRate: 1450,
+        sameCurrencyForeignCancellation: "N",
+        associatedVouchers: [{ type: 6, salesPoint: 1, number: 41 }],
+        taxes: [{ id: 7, baseAmount: 100, rate: 3, amount: 3 }],
+        optionalFields: [{ id: "91", value: "Remito" }],
+        buyers: [
+          {
+            documentType: 80,
+            documentNumber: 20_123_456_786,
+            percentage: 100,
+          },
+        ],
+        associatedPeriod: { startDate: "20260401", endDate: "20260430" },
+        activities: [{ id: 11_211 }],
+      }),
+    });
+
+    const request = options.soap.execute.mock.calls[0]?.[0].body.FeCAEReq;
+    expect(Object.keys(request.FeCabReq)).toEqual([
+      "CantReg",
+      "PtoVta",
+      "CbteTipo",
+    ]);
+    expect(Object.keys(request.FeDetReq.FECAEDetRequest)).toEqual([
+      "Concepto",
+      "DocTipo",
+      "DocNro",
+      "CbteDesde",
+      "CbteHasta",
+      "CbteFch",
+      "ImpTotal",
+      "ImpTotConc",
+      "ImpNeto",
+      "ImpOpEx",
+      "ImpTrib",
+      "ImpIVA",
+      "FchServDesde",
+      "FchServHasta",
+      "FchVtoPago",
+      "MonId",
+      "MonCotiz",
+      "CanMisMonExt",
+      "CondicionIVAReceptorId",
+      "CbtesAsoc",
+      "Tributos",
+      "Iva",
+      "Opcionales",
+      "Compradores",
+      "PeriodoAsoc",
+      "Actividades",
+    ]);
+  });
+
+  it("consults a voucher in FECompConsultaReq sequence order", async () => {
+    const options = createBaseOptions();
+    options.soap.execute.mockResolvedValueOnce(
+      createWsfeOperationResult("FECompConsultar", {
+        ResultGet: { CbteDesde: 77 },
+      })
+    );
+
+    await createWsfeService(options).lookupVoucher({
+      salesPoint: 1,
+      voucherType: 6,
+      number: 77,
+    });
+
+    const request = options.soap.execute.mock.calls[0]?.[0].body.FeCompConsReq;
+    expect(Object.entries(request)).toEqual([
+      ["CbteTipo", 6],
+      ["CbteNro", 77],
+      ["PtoVta", 1],
+    ]);
+  });
+
   it("does not send CanMisMonExt for peso vouchers", async () => {
     const options = createBaseOptions();
     options.soap.execute.mockResolvedValueOnce({

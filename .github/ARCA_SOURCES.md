@@ -189,3 +189,17 @@ caller's lines, so the ajuste IVA code rule does not apply.
 
 `ARCA_WSMTXCA_GENERIC_CODES` mirrors section B. Section C lists
 sector-specific codes, which the SDK does not ship.
+
+## Request element order (2026-12-24)
+
+WSFE and WSMTXCA requests follow the `sequence` of their WSDL:
+
+- [WSFEv1 WSDL](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?WSDL),
+  `FEDetRequest` and `FECompConsultaReq`. The production one differs only in
+  the service address. `PtoVta` and `CbteTipo` belong to `FECabRequest` and are
+  not part of the detail.
+- [WSMTXCA WSDL](https://serviciosjava.afip.gov.ar/wsmtxca/services/MTXCAService?wsdl),
+  `ComprobanteType`.
+
+Homologación also accepted WSFE requests out of order: a foreign-currency
+invoice and a credit note with an associated period kept every value.
